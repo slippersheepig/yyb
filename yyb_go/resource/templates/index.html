@@ -80,7 +80,7 @@
         <div class="loading" id="tableLoading">加载中...</div>
         <div class="table-wrap">
         <table id="accountsTable" style="display:none">
-          <thead><tr><th>昵称</th><th>UIN</th><th>状态</th><th>OpenID</th><th>操作</th></tr></thead>
+          <thead><tr><th>昵称</th><th>UIN</th><th>状态</th><th>WxPusher 提醒</th><th>OpenID</th><th>操作</th></tr></thead>
           <tbody id="tbody"></tbody>
         </table>
         </div>
@@ -123,10 +123,12 @@
         const st=a.status||'unknown';
         const cls=st==='alive'?'badge-alive':st==='expired'?'badge-expired':'badge-unknown';
         const stText=st==='alive'?'✅ 可用':st==='expired'?'⚠️ 需重扫':'❓ '+st;
+        const wxpBadge=a.wxpusher_bound?`<span class="badge badge-alive" title="${a.wxpusher_uid||''}">🔔 已绑定</span>`:`<span class="badge badge-unknown">未绑定</span>`;
         return `<tr>
           <td><img class="avatar-sm" src="/accounts/avatar?ref=${encodeURIComponent(a.openid)}" alt="" onerror="this.style.display='none'">${nick}</td>
           <td>${a.uin||'-'}</td>
           <td><span class="badge ${cls}">${stText}</span></td>
+          <td>${wxpBadge}</td>
           <td style="font-size:11px;color:var(--muted)">${a.openid}</td>
           <td class="actions-cell"><button class="btn btn-danger btn-sm" onclick="askDelete('${a.openid}')">删除</button></td>
         </tr>`}).join('');
