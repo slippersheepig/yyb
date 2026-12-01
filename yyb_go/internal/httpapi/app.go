@@ -44,6 +44,9 @@ type Config struct {
 	WebPass           string
 	WxGzhLink         string
 	WxGzhName         string
+	WxPusherAppToken  string
+	WxPusherAppName   string
+	WxPusherBaseURL   string
 	AutopostURL       string // autopost service URL for JD verification
 	AutopostToken     string // Bearer token for autopost service auth
 	WebDomain         string // this server's external URL (e.g. https://yyb.example.com)
@@ -58,10 +61,13 @@ type App struct {
 	qr        *qr.Client
 	tgBot     *tgbot.Bot
 	webAuth   *WebSessionManager
+	wxpSecret string
 
 	mu           sync.Mutex
 	qrSessions   map[string]*qr.Session
 	ualFailUntil map[int64]time.Time
+	wxpSessions  map[int64]*wxPusherQRSession
+	wxpLastTest  map[int64]time.Time
 }
 
 var swaggerDocsHandler = httpSwagger.Handler(
@@ -114,6 +120,7 @@ func NewApp(cfg Config) (*App, error) {
 	poolCfg.TCPProxy = cfg.TCPProxy
 	pool := protocol.NewPool(poolCfg, db)
 	webAuth := NewWebSessionManager(cfg.WebUser, cfg.WebPass)
+	wxpSecret, _ := db.EnsureDeviceSeed(context.Background())
 	return &App{
 		cfg:          cfg,
 		resources:    res,
@@ -122,7 +129,10 @@ func NewApp(cfg Config) (*App, error) {
 		qr:           qr.NewClient(cfg.RequestTimeout),
 		qrSessions:   map[string]*qr.Session{},
 		ualFailUntil: map[int64]time.Time{},
+		wxpSessions:  map[int64]*wxPusherQRSession{},
+		wxpLastTest:  map[int64]time.Time{},
 		webAuth:      webAuth,
+		wxpSecret:    wxpSecret,
 	}, nil
 }
 
@@ -294,13 +304,20 @@ func (a *App) Handler() http.Handler {
 	userGroup := router.Group("", a.RequireUserAuth())
 	userGroup.Any("/my", gin.WrapF(a.handleMy))
 	userGroup.Any("/api/my/status", gin.WrapF(a.handleMyStatus))
+	userGroup.Any("/api/my/refresh", gin.WrapF(a.handleMyRefresh))
 	userGroup.Any("/api/my/avatar", gin.WrapF(a.handleMyAvatar))
 	userGroup.Any("/api/my/jd-check", gin.WrapF(a.handleMyJdCheck))
 	userGroup.Any("/api/my/jd-cookie", gin.WrapF(a.handleMyJdCookie))
+	userGroup.Any("/api/my/wxpusher/status", gin.WrapF(a.handleMyWxPusherStatus))
+	userGroup.Any("/api/my/wxpusher/qrcode", gin.WrapF(a.handleMyWxPusherQRCode))
+	userGroup.Any("/api/my/wxpusher/bind", gin.WrapF(a.handleMyWxPusherBind))
+	userGroup.Any("/api/my/wxpusher/unbind", gin.WrapF(a.handleMyWxPusherUnbind))
+	userGroup.Any("/api/my/wxpusher/test", gin.WrapF(a.handleMyWxPusherTest))
 	userGroup.Any("/api/wx/bind-code", gin.WrapF(a.handleWxBindCode))
 	userGroup.Any("/api/wx/bind-status", gin.WrapF(a.handleWxBindStatus))
 
-	// ── 公开的微信绑定/取件路由──
+	// ── 公开的回调与绑定路由 ──
+	router.Any("/api/wxpusher/callback", gin.WrapF(a.handleWxPusherCallback))
 	router.Any("/api/wx/bind", gin.WrapF(a.handleWxBind))
 	router.Any("/api/wx/pending", gin.WrapF(a.handleWxPending))
 
@@ -321,6 +338,7 @@ func (a *App) Handler() http.Handler {
 	protected.Any("/wxapp/getPhoneNumber", gin.WrapF(a.handleGetPhoneNumber))
 	protected.Any("/wxapp/operateWxData", gin.WrapF(a.handleOperateWXData))
 	protected.Any("/api/wx/push", gin.WrapF(a.handleWxPush))
+	protected.Any("/api/wx/notify", gin.WrapF(a.handleWxAlertNotify))
 
 	router.NoRoute(func(c *gin.Context) {
 		writeError(c.Writer, http.StatusNotFound, "not found")
@@ -419,14 +437,28 @@ func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	cookie, err := r.Cookie("yyb_admin")
-	if err == nil {
+	wasAdmin := false
+	if cookie, err := r.Cookie("yyb_admin"); err == nil && cookie.Value != "" {
+		wasAdmin = a.webAuth.IsValidAdmin(cookie.Value)
 		a.webAuth.DestroyAdminSession(cookie.Value)
 	}
-	clearCookie := sessionCookie(r, "yyb_admin", "", time.Now())
-	clearCookie.MaxAge = -1
-	http.SetCookie(w, clearCookie)
-	writeJSON(w, http.StatusOK, gin.H{"ok": true, "redirect": "/login"})
+	if userCookie, err := r.Cookie("yyb_user"); err == nil && userCookie.Value != "" {
+		_ = a.db.DeleteUserSession(r.Context(), userCookie.Value)
+	}
+	for _, name := range []string{"yyb_admin", "yyb_user"} {
+		c := sessionCookie(r, name, "", time.Now())
+		c.MaxAge = -1
+		http.SetCookie(w, c)
+	}
+	redirectTarget := "/scan"
+	if wasAdmin {
+		redirectTarget = "/login"
+	}
+	if r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") {
+		http.Redirect(w, r, redirectTarget, http.StatusFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, gin.H{"ok": true, "redirect": redirectTarget})
 }
 
 func (a *App) handleAdmin(w http.ResponseWriter, r *http.Request) {
@@ -946,10 +978,11 @@ func (a *App) storeFromScan(ctx context.Context, loginBuffer string, creds proto
 	if err != nil {
 		return nil, err
 	}
-	// 重新扫码成功，清理旧会话缓存、退避状态与上一轮残留的京东二验风险链接
+	// 重新扫码成功，清理旧会话缓存、退避状态、二验风险链接与重扫推送冷却
 	a.clearUALBackoff(acc.ID)
 	_ = a.db.InvalidateAllSessions(ctx, acc.ID)
 	_ = a.db.SetJdRiskURL(ctx, acc.ID, "")
+	_ = a.db.MarkWxPusherNotified(ctx, acc.ID, "clear_rescan", 0)
 	// 趁刚拿到的 login_buffer 尚在有效期内，立即建立 WMPF 会话并落库，避免后续闲置导致 login_buffer 过期未消费
 	warmupCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	if warmErr := a.pool.CheckLiveness(warmupCtx, loginBuffer, acc.ID, a.cfg.TCPProxy); warmErr != nil {
@@ -995,11 +1028,13 @@ func (a *App) refreshLiveness(ctx context.Context, acc *store.WechatAccount) str
 			} else {
 				log.Printf("[refreshLiveness] 账号 %d (%s) 刷新 login_buffer 后微信认证仍失效: %v", acc.ID, acc.OpenID, retryErr)
 				_ = a.db.SetAccountStatus(ctx, acc.ID, "expired")
+				a.notifyAccountRescanAsync(acc)
 				return "expired"
 			}
 		} else {
 			log.Printf("[refreshLiveness] 账号 %d (%s) 微信认证已失效: %v (%s)", acc.ID, acc.OpenID, err, reason)
 			_ = a.db.SetAccountStatus(ctx, acc.ID, "expired")
+			a.notifyAccountRescanAsync(acc)
 			return "expired"
 		}
 	}
@@ -1194,6 +1229,7 @@ func (a *App) retryWithFreshLoginBuffer(ctx context.Context, acc *store.WechatAc
 	detail := strings.Join(parts, "; ")
 	log.Printf("[invokeWXApp] 账号 %d (%s) 微信凭据已失效: %s", acc.ID, acc.OpenID, detail)
 	_ = a.db.SetAccountStatus(ctx, acc.ID, "expired")
+	a.notifyAccountRescanAsync(acc)
 	return nil, accountExpiredError{openid: acc.OpenID, detail: detail}
 }
 
@@ -1501,9 +1537,15 @@ func (a *App) handleAdminAccounts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	bindings, _ := a.db.ListWxPusherBindingsMap(r.Context())
 	out := make([]store.AccountPublic, 0, len(accounts))
 	for _, acc := range accounts {
-		out = append(out, acc.Public())
+		pub := acc.Public()
+		if b := bindings[acc.ID]; b != nil && b.WxPusherUID != "" {
+			pub.WxPusherBound = true
+			pub.WxPusherUID = store.MaskWxPusherUID(b.WxPusherUID)
+		}
+		out = append(out, pub)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -1561,45 +1603,32 @@ func (a *App) handleMyStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	token, _ := getCookie(r, "yyb_user")
-	if token == "" {
-		writeError(w, http.StatusUnauthorized, "未登录")
-		return
-	}
-	sess, err := a.db.GetUserSession(r.Context(), token)
-	if err != nil || sess == nil {
-		writeError(w, http.StatusUnauthorized, "会话已过期")
-		return
-	}
 	adminCookie, _ := getCookie(r, "yyb_admin")
 	isAdmin := adminCookie != "" && a.webAuth.IsValidAdmin(adminCookie)
-	// Admin 扫码后优先返回当前 session 对应的 account，
-	// 这样 user.html 能正常展示京东验证按钮等用户功能。
-	if isAdmin {
-		acc, err := a.db.GetAccount(r.Context(), sess.WechatAccountID)
-		if err == nil && acc != nil {
-			writeJSON(w, http.StatusOK, map[string]any{"is_admin": true, "account": acc.Public()})
-			return
+
+	token, _ := getCookie(r, "yyb_user")
+	if token != "" {
+		if sess, err := a.db.GetUserSession(r.Context(), token); err == nil && sess != nil {
+			if acc, getErr := a.db.GetAccount(r.Context(), sess.WechatAccountID); getErr == nil && acc != nil {
+				writeJSON(w, http.StatusOK, a.buildMyAccountPayload(r.Context(), acc, isAdmin, ""))
+				return
+			}
 		}
-		// fallback: 返回全部账号列表
+	}
+	if isAdmin {
 		accounts, err := a.db.ListAccounts(r.Context())
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		out := make([]store.AccountPublic, 0, len(accounts))
-		for _, a := range accounts {
-			out = append(out, a.Public())
+		for _, acc := range accounts {
+			out = append(out, acc.Public())
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"is_admin": true, "accounts": out})
 		return
 	}
-	acc, err := a.db.GetAccount(r.Context(), sess.WechatAccountID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "账号不存在")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"is_admin": false, "account": acc.Public()})
+	writeError(w, http.StatusUnauthorized, "会话已过期，请重新扫码登录")
 }
 
 func getCookie(r *http.Request, name string) (string, error) {
