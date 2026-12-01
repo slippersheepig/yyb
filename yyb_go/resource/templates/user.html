@@ -3,202 +3,403 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>我的账号 — YYB</title>
+  <title>我的账号中心 — YYB</title>
   <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
     body {
       min-height: 100vh;
-      background: #f5f7fa;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
-      color: #303133;
+      background: #f3f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: #1f2937;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      padding: 24px 14px 40px;
+    }
+    .page-wrap {
+      width: 100%;
+      max-width: 540px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .card {
+      background: #ffffff;
+      border-radius: 16px;
+      box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
+      border: 1px solid #eef0f4;
+      overflow: hidden;
+    }
+    .hero-header {
+      background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+      color: #ffffff;
+      padding: 24px 24px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .hero-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-width: 0;
+    }
+    .avatar {
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      border: 2.5px solid rgba(255, 255, 255, 0.4);
+      overflow: hidden;
+      background: rgba(255, 255, 255, 0.16);
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 16px;
+      font-size: 22px;
+      font-weight: 700;
+      flex-shrink: 0;
     }
-    .user-card {
-      background: #fff;
-      width: 100%;
-      max-width: 480px;
-      border-radius: 16px;
-      box-shadow: 0 4px 24px rgba(0,0,0,0.08);
+    .avatar img { width: 100%; height: 100%; object-fit: cover; }
+    .hero-meta { min-width: 0; }
+    .hero-meta h1 {
+      font-size: 19px;
+      font-weight: 700;
+      margin-bottom: 6px;
+      white-space: nowrap;
       overflow: hidden;
+      text-overflow: ellipsis;
     }
-    .card-header {
-      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-      color: #fff;
-      padding: 28px 32px;
+    .hero-actions {
       display: flex;
-      align-items: center;
-      gap: 16px;
+      flex-direction: column;
+      gap: 6px;
+      flex-shrink: 0;
     }
-    .card-header .avatar {
-      width: 56px; height: 56px;
-      border-radius: 50%;
-      border: 3px solid rgba(255,255,255,0.3);
-      overflow: hidden;
-      background: rgba(255,255,255,0.1);
-      display: grid; place-items: center;
-      font-size: 24px; font-weight: 700; flex-shrink: 0;
+    .chip-btn {
+      background: rgba(255, 255, 255, 0.18);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      padding: 5px 11px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      text-align: center;
+      transition: background 0.2s;
     }
-    .card-header .avatar img { width: 100%; height: 100%; object-fit: cover; }
-    .card-header h1 { font-size: 20px; font-weight: 700; margin-bottom: 4px; }
-    .card-header .status-line { font-size: 13px; opacity: 0.85; }
-    .card-body { padding: 24px 32px; }
-    .info-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 12px 0;
-      border-bottom: 1px solid #f5f5f5;
-    }
-    .info-row:last-child { border-bottom: none; }
-    .info-row .label { color: #909399; font-size: 13px; }
-    .info-row .value { font-weight: 600; font-size: 14px; }
+    .chip-btn:hover { background: rgba(255, 255, 255, 0.28); }
+    .chip-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
     .status-badge {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 4px 12px;
-      border-radius: 20px;
+      padding: 3px 11px;
+      border-radius: 999px;
       font-size: 12px;
       font-weight: 600;
     }
-    .status-badge.alive { background: #f0f9eb; color: #67c23a; }
-    .status-badge.expired { background: #fef0f0; color: #f56c6c; }
-    .status-badge.unknown { background: #f4f4f5; color: #909399; }
-    .status-dot { width: 7px; height: 7px; border-radius: 50%; }
-    .status-badge.alive .status-dot { background: #67c23a; }
-    .status-badge.expired .status-dot { background: #f56c6c; }
-    .status-badge.unknown .status-dot { background: #909399; }
-    .card-footer {
-      padding: 0 32px 28px;
-      text-align: center;
+    .status-badge.alive { background: #ecfdf5; color: #059669; }
+    .status-badge.expired { background: #fef2f2; color: #dc2626; }
+    .status-badge.unknown { background: #f3f4f6; color: #6b7280; }
+    .hero-header .status-badge.alive { background: rgba(16, 185, 129, 0.22); color: #ecfdf5; border: 1px solid rgba(167, 243, 208, 0.45); }
+    .hero-header .status-badge.expired { background: rgba(239, 68, 68, 0.28); color: #fef2f2; border: 1px solid rgba(254, 202, 202, 0.5); }
+    .hero-header .status-badge.unknown { background: rgba(255, 255, 255, 0.2); color: #ffffff; }
+    .status-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+
+    .section-head {
+      padding: 16px 22px 12px;
+      border-bottom: 1px solid #f1f5f9;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
     }
+    .section-head h2 {
+      font-size: 15px;
+      font-weight: 700;
+      color: #111827;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .section-body { padding: 14px 22px 20px; }
+
+    .detail-grid {
+      display: flex;
+      flex-direction: column;
+    }
+    .info-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 0;
+      border-bottom: 1px solid #f3f4f6;
+      font-size: 13.5px;
+    }
+    .info-row:last-child { border-bottom: none; }
+    .info-row .label { color: #6b7280; flex-shrink: 0; }
+    .info-row .value {
+      font-weight: 600;
+      color: #111827;
+      text-align: right;
+      word-break: break-all;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+    .mini-btn {
+      margin-left: 6px;
+      padding: 2px 8px;
+      border-radius: 5px;
+      border: 1px solid #d1d5db;
+      background: #f9fafb;
+      color: #374151;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .mini-btn:hover { background: #f3f4f6; }
+
+    .tag-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .tag-ok { background: #ecfdf5; color: #059669; }
+    .tag-warn { background: #fffbeb; color: #d97706; }
+    .tag-muted { background: #f3f4f6; color: #6b7280; }
+
     .btn {
-      padding: 10px 24px;
+      padding: 11px 18px;
       border: none;
       border-radius: 10px;
       font-size: 14px;
       font-weight: 600;
       cursor: pointer;
       text-decoration: none;
-      display: inline-block;
-      transition: opacity 0.2s;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: opacity 0.2s, background 0.2s;
     }
-    .btn-ghost { background: #f0f0f0; color: #606266; }
-    .btn-ghost:hover { background: #e8e8e8; }
-    .btn-jd {
-      background: linear-gradient(135deg, #e1251b 0%, #cf0a2c 100%);
-      color: #fff;
-      width: 100%;
-      margin-bottom: 12px;
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-block { width: 100%; }
+    .btn-jd { background: linear-gradient(135deg, #e1251b 0%, #c81623 100%); color: #ffffff; }
+    .btn-jd:hover { opacity: 0.92; }
+    .btn-green { background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #ffffff; }
+    .btn-green:hover { opacity: 0.92; }
+    .btn-blue { background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); color: #ffffff; }
+    .btn-blue:hover { opacity: 0.92; }
+    .btn-ghost { background: #f3f4f6; color: #374151; border: 1px solid #e5e7eb; }
+    .btn-ghost:hover { background: #e5e7eb; }
+    .btn-danger-ghost { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
+    .btn-danger-ghost:hover { background: #fee2e2; }
+    .btn-sm { padding: 8px 13px; font-size: 13px; border-radius: 8px; }
+
+    .action-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
     }
-    .btn-jd:hover { opacity: 0.9; }
-    .btn-jd:disabled { opacity: 0.5; cursor: not-allowed; }
-    .btn-copy-ck {
-      background: linear-gradient(135deg, #1aad19 0%, #0e8c0e 100%);
-      color: #fff;
-      width: 100%;
-      margin-bottom: 12px;
-      display: none;
+    .action-row {
+      display: flex;
+      gap: 10px;
     }
-    .btn-copy-ck:hover { opacity: 0.9; }
-    .btn-copy-ck:disabled { opacity: 0.5; cursor: not-allowed; }
-    .loading {
-      text-align: center;
-      padding: 40px 20px;
-      color: #909399;
-    }
-    .error-box {
-      text-align: center;
-      padding: 32px 20px;
-      color: #f56c6c;
-    }
-    /* JD check result box */
+    .action-row > * { flex: 1; }
+
     .jd-result {
-      margin-top: 16px;
-      padding: 16px;
+      margin-top: 12px;
+      padding: 14px 15px;
       border-radius: 10px;
-      font-size: 14px;
+      font-size: 13.5px;
+      line-height: 1.6;
       display: none;
     }
-    .jd-result.ok { background: #f0f9eb; border: 1px solid #c2e7b0; color: #67c23a; }
-    .jd-result.risk { background: #fdf6ec; border: 1px solid #f5dab1; color: #e6a23c; }
-    .jd-result.error { background: #fef0f0; border: 1px solid #fbc4c4; color: #f56c6c; }
-    .jd-result .jd-title { font-weight: 700; margin-bottom: 8px; white-space: pre-line; }
-    .jd-result .jd-link {
+    .jd-result.ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
+    .jd-result.risk { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+    .jd-result.error { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+    .jd-result .jd-title { font-weight: 700; margin-bottom: 6px; white-space: pre-line; }
+    .jd-result .jd-link-btn {
       display: block;
       margin-top: 10px;
-      word-break: break-all;
-      color: #409eff;
+      padding: 9px 12px;
+      border-radius: 8px;
+      background: #d97706;
+      color: #ffffff;
+      text-align: center;
       text-decoration: none;
-      font-size: 12px;
-      font-family: monospace;
+      font-weight: 600;
+      font-size: 13px;
     }
-    .jd-result .jd-link:hover { text-decoration: underline; }
-    .jd-spinner {
+    .jd-result .jd-link-raw {
+      display: block;
+      margin-top: 8px;
+      word-break: break-all;
+      color: #2563eb;
+      font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    /* WxPusher Binding Section */
+    .wxp-steps {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin-bottom: 14px;
+      font-size: 13px;
+      color: #334155;
+      line-height: 1.65;
+    }
+    .wxp-steps ol { padding-left: 18px; margin-top: 6px; }
+    .wxp-steps li { margin-bottom: 4px; }
+    .wxp-qr-box {
+      text-align: center;
+      padding: 18px 14px;
+      border: 1px dashed #cbd5e1;
+      border-radius: 12px;
+      background: #ffffff;
+      margin-bottom: 12px;
+    }
+    .wxp-qr-img {
+      width: 200px;
+      height: 200px;
+      object-fit: contain;
+      border-radius: 10px;
+      border: 1px solid #e5e7eb;
+      padding: 6px;
+      background: #ffffff;
+    }
+    .wxp-bound-box {
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      border-radius: 12px;
+      padding: 16px;
+      color: #065f46;
+      margin-bottom: 12px;
+    }
+    .manual-uid-details {
+      margin-top: 12px;
+      font-size: 12.5px;
+      color: #6b7280;
+    }
+    .manual-uid-details summary {
+      cursor: pointer;
+      user-select: none;
+      color: #4b5563;
+      font-weight: 500;
+    }
+    .uid-input-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .uid-input {
+      flex: 1;
+      padding: 9px 12px;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      font-size: 13px;
+      outline: none;
+    }
+    .uid-input:focus { border-color: #2563eb; }
+
+    .spinner {
       display: inline-block;
-      width: 16px; height: 16px;
-      border: 2px solid #ddd;
-      border-top-color: #e1251b;
+      width: 15px;
+      height: 15px;
+      border: 2px solid rgba(255,255,255,0.4);
+      border-top-color: #ffffff;
       border-radius: 50%;
       animation: spin 0.8s linear infinite;
-      vertical-align: middle;
-      margin-right: 6px;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
-    /* Toast */
+
+    .loading-card, .error-card {
+      padding: 44px 24px;
+      text-align: center;
+      color: #6b7280;
+    }
+    .error-card { color: #dc2626; }
+
     .toast {
       position: fixed;
       top: 20px;
       left: 50%;
       transform: translateX(-50%) translateY(-100px);
-      background: #1aad19;
-      color: #fff;
-      padding: 12px 28px;
+      background: #059669;
+      color: #ffffff;
+      padding: 11px 24px;
       border-radius: 10px;
-      font-size: 14px;
+      font-size: 13.5px;
       font-weight: 600;
-      box-shadow: 0 4px 16px rgba(0,0,0,0.15);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
       z-index: 9999;
-      transition: transform 0.3s ease, opacity 0.3s ease;
+      transition: transform 0.28s ease, opacity 0.28s ease;
       opacity: 0;
       pointer-events: none;
     }
-    .toast.show {
-      transform: translateX(-50%) translateY(0);
-      opacity: 1;
+    .toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
+    .toast.error { background: #dc2626; }
+
+    @media (max-width: 480px) {
+      body { padding: 12px 10px 30px; }
+      .hero-header { padding: 18px 16px; }
+      .section-head { padding: 14px 16px 10px; }
+      .section-body { padding: 12px 16px 16px; }
+      .action-row { flex-direction: column; }
     }
-    .toast.error { background: #f56c6c; }
   </style>
 </head>
 <body>
-  <div class="user-card" id="userCard">
-    <div class="loading" id="loadingBox">正在加载账号信息…</div>
+  <div class="page-wrap" id="pageWrap">
+    <div class="card loading-card" id="loadingBox">正在加载账号详情…</div>
   </div>
   <div class="toast" id="toast"></div>
 
   <script>
-    // ── 当前验证产生的京东CK（仅内存，不持久化到前端存储）──
     let _jdCk = '';
+    let _currentOpenID = '';
+    let _wxpPollTimer = null;
+    let _wxpCountdownTimer = null;
+    let _wxpExpiresAt = 0;
 
     function $(id) { return document.getElementById(id); }
 
     function escapeHTML(v) {
-      return String(v ?? '').replace(/&/g,'&').replace(/</g,'<').replace(/>/g,'>').replace(/"/g,'"');
+      return String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
 
     function formatTime(ts) {
-      if (!ts) return '—';
+      if (!ts || ts <= 0) return '—';
       const d = new Date(ts * 1000);
       const p = n => String(n).padStart(2, '0');
-      return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    }
+
+    function formatRelativeFuture(ts) {
+      if (!ts || ts <= 0) return '—';
+      const now = Math.floor(Date.now() / 1000);
+      const diff = ts - now;
+      if (diff <= 0) return '等待后台续期 / 按需恢复';
+      if (diff < 3600) return `${Math.max(1, Math.ceil(diff / 60))} 分钟后（${formatTime(ts)}）`;
+      if (diff < 86400) return `约 ${(diff / 3600).toFixed(1)} 小时后（${formatTime(ts)}）`;
+      return `约 ${(diff / 86400).toFixed(1)} 天后（${formatTime(ts)}）`;
     }
 
     function statusBadge(status) {
       const cls = status === 'alive' ? 'alive' : status === 'expired' ? 'expired' : 'unknown';
-      const text = status === 'alive' ? '可用' : status === 'expired' ? '需重扫' : '待确认';
+      const text = status === 'alive' ? '授权正常' : status === 'expired' ? '已过期·需重扫' : '待确认';
       return `<span class="status-badge ${cls}"><span class="status-dot"></span>${text}</span>`;
     }
 
@@ -207,99 +408,246 @@
       if (!t) return;
       t.textContent = msg;
       t.className = 'toast show' + (isError ? ' error' : '');
-      setTimeout(() => { t.className = 'toast' + (isError ? ' error' : ''); }, 2000);
+      setTimeout(() => { t.className = 'toast' + (isError ? ' error' : ''); }, 2400);
+    }
+
+    async function copyText(val, okMsg) {
+      if (!val) return;
+      try {
+        await navigator.clipboard.writeText(val);
+        showToast(okMsg || '已复制到剪贴板');
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = val;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast(okMsg || '已复制到剪贴板');
+        } catch {
+          showToast('复制失败，请手动长按复制', true);
+        }
+        document.body.removeChild(ta);
+      }
     }
 
     async function api(method, url, body) {
       const opts = { method };
-      if (body) {
+      if (body !== undefined) {
         opts.headers = { 'Content-Type': 'application/json' };
         opts.body = JSON.stringify(body);
       }
       const r = await fetch(url, opts);
       const t = await r.text();
-      let d; try { d = t ? JSON.parse(t) : null; } catch { d = t; }
+      let d;
+      try { d = t ? JSON.parse(t) : null; } catch { d = t; }
       const isEnv = d && typeof d === 'object' && !Array.isArray(d)
         && 'code' in d && 'msg' in d && 'data' in d;
       if (!r.ok || (isEnv && d.code !== 0)) {
-        const err = new Error(isEnv ? d.msg : 'HTTP ' + r.status);
+        const err = new Error(isEnv ? d.msg : ('HTTP ' + r.status));
+        err.status = r.status;
         err.data = isEnv ? d.data : d;
         throw err;
       }
       return isEnv ? d.data : d;
     }
 
-    // ── 处理结果展示 ──
-    function displayJdResult(resp, btnId, defaultBtnText) {
-      const result = $('jdResult');
-      const copyBtn = $('copyCkBtn');
+    function stopWxPusherTimers() {
+      if (_wxpPollTimer) { clearInterval(_wxpPollTimer); _wxpPollTimer = null; }
+      if (_wxpCountdownTimer) { clearInterval(_wxpCountdownTimer); _wxpCountdownTimer = null; }
+    }
 
-      if (resp.status === 'ok') {
-        const ckStr = String(resp.jd_cookie || '');
-        const keyMatch = /(?:^|[;,\s])pt_key=([^;,\s]+)/.exec(ckStr);
-        const pinMatch = /(?:^|[;,\s])(?:pt_pin|pin|jdpin)=([^;,\s]+)/.exec(ckStr);
-        const ptKey = keyMatch ? keyMatch[1] : '';
-        const ptPin = pinMatch ? pinMatch[1] : (resp.pt_pin || '');
+    // ── 渲染主页面 ──
+    function renderPage(resp) {
+      const acc = resp.account || resp;
+      const detail = resp.detail || {};
+      _currentOpenID = acc.openid || '';
+      const name = acc.nickname || acc.alias || '微信用户';
+      const initial = name.trim() ? name.trim().slice(0, 1) : '微';
 
-        // 仅当包含有效的 pt_key 时才展示成功与复制按钮
-        if (ptKey) {
-          _jdCk = `pt_key=${ptKey};pt_pin=${ptPin};`;
-          result.className = 'jd-result ok';
-          result.style.display = 'block';
-          result.innerHTML = `<div class="jd-title">✅ ${escapeHTML(resp.message || '操作成功')}</div>` +
-            (ptPin ? `<div>账号：${escapeHTML(ptPin)}</div>` : '');
-          if (copyBtn) copyBtn.style.display = 'inline-block';
-        } else {
-          // 未获取到 pt_key 时绝不展示复制按钮，直接提醒用户重新扫码
-          _jdCk = '';
-          if (copyBtn) copyBtn.style.display = 'none';
-          result.className = 'jd-result error';
-          result.style.display = 'block';
-          result.innerHTML = `<div class="jd-title">❌ 验证未获取到有效CK</div>` +
-            `<div style="margin-top:6px;color:#f56c6c;line-height:1.6">本次未生成包含 pt_key 的有效凭据，请点击下方「重新扫码」后重试。</div>`;
+      // 协议会话与凭据状态标签
+      let sessionDesc = '<span class="tag-pill tag-muted">尚未建立缓存</span>';
+      if (detail.session_cached) {
+        const aaTag = detail.autoauth_ready ? ' · 原生AutoAuth就绪' : '';
+        sessionDesc = `<span class="tag-pill tag-ok">已缓存${aaTag}</span>`;
+      }
+      let oauthDesc = '<span class="tag-pill tag-muted">无续期票据</span>';
+      if (acc.status === 'expired') {
+        oauthDesc = '<span class="tag-pill tag-warn">凭据已失效，请重新扫码</span>';
+      } else if (detail.has_refresh_token) {
+        oauthDesc = detail.oauth_expires_at
+          ? `<span style="font-size:12.5px">${escapeHTML(formatRelativeFuture(detail.oauth_expires_at))}</span>`
+          : '<span class="tag-pill tag-ok">自动保活开启</span>';
+      }
+
+      let pushStatusBadge = detail.wxpusher_bound
+        ? `<span class="tag-pill tag-ok">已绑定 (${escapeHTML(detail.wxpusher_uid_masked || acc.wxpusher_uid || '')})</span>`
+        : `<span class="tag-pill tag-warn">未绑定提醒</span>`;
+
+      let riskBanner = `<div class="jd-result" id="jdResult"></div>`;
+      if (acc.jd_risk_url && String(acc.jd_risk_url).trim()) {
+        const now = Math.floor(Date.now() / 1000);
+        const expired = acc.jd_risk_expire_at && acc.jd_risk_expire_at <= now;
+        if (!expired) {
+          const expireStr = acc.jd_risk_expire_at
+            ? `（有效期至 ${formatTime(acc.jd_risk_expire_at)}）`
+            : '';
+          riskBanner = `
+            <div class="jd-result risk" id="jdResult" style="display:block">
+              <div class="jd-title">⚠️ 当前账号存在待完成的京东安全二验 ${escapeHTML(expireStr)}</div>
+              <div>请点击下方按钮完成认证，认证通过后自动续期将立即恢复：</div>
+              <a class="jd-link-btn" href="${escapeHTML(acc.jd_risk_url)}" target="_blank" rel="noopener noreferrer">🔐 立即打开完成京东二验</a>
+              <a class="jd-link-raw" href="${escapeHTML(acc.jd_risk_url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(acc.jd_risk_url)}</a>
+            </div>`;
         }
-      } else if (resp.status === 'risk') {
-        _jdCk = '';
-        if (copyBtn) copyBtn.style.display = 'none';
-        result.className = 'jd-result risk';
-        result.style.display = 'block';
-        const expireNote = resp.risk_expire_at
-          ? `（链接将在 ${new Date(resp.risk_expire_at * 1000).toLocaleTimeString('zh-CN', {hour:'2-digit',minute:'2-digit'})} 失效）`
-          : '（链接 30 分钟内有效）';
-        const hasUrl = resp.risk_url && String(resp.risk_url).trim();
-        const linkHtml = hasUrl
-          ? `<div>请点击下方链接在新窗口中完成认证，完成后回到本页点击「重新验证」${escapeHTML(expireNote)}</div>` +
-            `<a class="jd-link" href="${escapeHTML(resp.risk_url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(resp.risk_url)}</a>`
-          : `<div style="margin-top:6px;color:#f56c6c">（未获取到有效认证链接，请在手机京东APP中退出账号重新登录，或点击上方重新扫码）</div>`;
-        result.innerHTML = `<div class="jd-title">⚠️ ${escapeHTML(resp.message || '需要风险认证')}</div>` + linkHtml;
-      } else {
-        _jdCk = '';
-        if (copyBtn) copyBtn.style.display = 'none';
-        result.className = 'jd-result error';
-        result.style.display = 'block';
-        result.innerHTML = `<div class="jd-title">❌ ${escapeHTML(resp.message || '操作失败')}</div>` +
-          `<div style="margin-top:6px;color:#909399;font-size:12px">如多次失败，请点击下方「重新扫码」。</div>`;
       }
-      const btn = $(btnId);
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = defaultBtnText;
+
+      const wrap = $('pageWrap');
+      wrap.innerHTML = `
+        <!-- 1. 顶部个人卡片 -->
+        <div class="card">
+          <div class="hero-header">
+            <div class="hero-left">
+              <div class="avatar">
+                <img src="/api/my/avatar?t=${Date.now()}" alt="头像" onerror="this.style.display='none';this.parentElement.textContent='${escapeHTML(initial)}'">
+              </div>
+              <div class="hero-meta">
+                <h1>${escapeHTML(name)}</h1>
+                <div>${statusBadge(acc.status)}</div>
+              </div>
+            </div>
+            <div class="hero-actions">
+              <button class="chip-btn" id="checkLiveBtn" onclick="refreshMyLiveness()">🔄 检测状态</button>
+              <button class="chip-btn" onclick="doLogout()">退出登录</button>
+            </div>
+          </div>
+
+          <!-- 账号详细状态列表 -->
+          <div class="section-head">
+            <h2>📋 账号详情与运行状态</h2>
+            <span style="font-size:12px;color:#6b7280">ID #${escapeHTML(acc.id ?? '—')}</span>
+          </div>
+          <div class="section-body">
+            <div class="detail-grid">
+              <div class="info-row">
+                <span class="label">微信授权状态</span>
+                <span class="value">${statusBadge(acc.status)}</span>
+              </div>
+              <div class="info-row">
+                <span class="label">消息推送绑定</span>
+                <span class="value" id="summaryPushBadge">${pushStatusBadge}</span>
+              </div>
+              <div class="info-row">
+                <span class="label">OpenID (账号标识)</span>
+                <span class="value">
+                  <span class="mono">${escapeHTML(acc.openid)}</span>
+                  <button class="mini-btn" onclick="copyText(_currentOpenID, '✅ OpenID 已复制')">复制</button>
+                </span>
+              </div>
+              <div class="info-row">
+                <span class="label">微信 UIN</span>
+                <span class="value mono">${escapeHTML(acc.uin ?? '—')}</span>
+              </div>
+              <div class="info-row">
+                <span class="label">底层协议会话</span>
+                <span class="value">${sessionDesc}</span>
+              </div>
+              <div class="info-row">
+                <span class="label">OAuth 下次续期</span>
+                <span class="value">${oauthDesc}</span>
+              </div>
+              <div class="info-row">
+                <span class="label">最近状态检测</span>
+                <span class="value">${formatTime(acc.last_checked_at)}</span>
+              </div>
+              <div class="info-row">
+                <span class="label">最近授权更新</span>
+                <span class="value">${formatTime(acc.updated_at)}</span>
+              </div>
+              <div class="info-row">
+                <span class="label">首次添加时间</span>
+                <span class="value">${formatTime(acc.created_at)}</span>
+              </div>
+            </div>
+
+            ${riskBanner}
+
+            <div class="action-stack" style="margin-top:16px">
+              <button class="btn btn-jd btn-block" id="jdBtn" onclick="runJdCheck()">📱 验证并获取京东CK</button>
+              <button class="btn btn-green btn-block" id="copyCkBtn" onclick="copyJdCk()" style="display:none">📋 复制京东CK</button>
+              <div class="action-row">
+                <a class="btn btn-ghost" href="/scan">📷 重新扫码授权</a>
+                ${resp.is_admin ? '<a class="btn btn-ghost" href="/admin">⚙️ 管理后台</a>' : ''}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. WxPusher 消息提醒绑定卡片（替换原微信公众号二维码区域） -->
+        <div class="card">
+          <div class="section-head">
+            <h2>🔔 WxPusher 实时消息提醒</h2>
+            <a href="https://wxpusher.zjiecode.com/download/" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:#2563eb;text-decoration:none;font-weight:600">下载客户端 ↗</a>
+          </div>
+          <div class="section-body" id="wxpSectionBody">
+            <div style="text-align:center;padding:18px 0;color:#6b7280;font-size:13px">正在加载 WxPusher 绑定状态…</div>
+          </div>
+        </div>
+      `;
+    }
+
+    async function loadMyStatus() {
+      try {
+        const resp = await api('GET', '/api/my/status');
+        if (resp.is_admin && !resp.account) {
+          location.href = '/admin';
+          return;
+        }
+        renderPage(resp);
+        await loadWxPusherStatus(true);
+      } catch (e) {
+        stopWxPusherTimers();
+        $('pageWrap').innerHTML = `
+          <div class="card error-card">
+            <p style="font-size:17px;font-weight:700;margin-bottom:10px">登录态已失效或尚未扫码</p>
+            <p style="font-size:13px;color:#6b7280;margin-bottom:20px">${escapeHTML(e.message || '请先使用微信扫码登录')}</p>
+            <a class="btn btn-blue" href="/scan">前往扫码登录</a>
+          </div>
+        `;
       }
     }
 
-    function displayJdError(e, btnId, defaultBtnText) {
-      const result = $('jdResult');
-      result.className = 'jd-result error';
-      result.style.display = 'block';
-      result.innerHTML = `<div class="jd-title">❌ 请求失败</div><div>${escapeHTML(e.message || '未知错误')}</div>`;
-      const btn = $(btnId);
-      if (btn) {
+    async function refreshMyLiveness() {
+      const btn = $('checkLiveBtn');
+      if (!btn) return;
+      btn.disabled = true;
+      btn.textContent = '检测中…';
+      try {
+        const resp = await api('POST', '/api/my/refresh');
+        renderPage(resp);
+        await loadWxPusherStatus(true);
+        const st = (resp.account && resp.account.status) || '';
+        showToast(st === 'alive' ? '✅ 微信授权状态正常' : '⚠️ 微信授权已失效，请重新扫码', st !== 'alive');
+      } catch (e) {
+        showToast('检测失败：' + (e.message || '网络异常'), true);
         btn.disabled = false;
-        btn.textContent = defaultBtnText;
+        btn.textContent = '🔄 检测状态';
       }
     }
 
-    // ── 京东验证 (Original Code path) ──
+    async function doLogout() {
+      stopWxPusherTimers();
+      try {
+        const r = await api('POST', '/logout');
+        location.href = (r && r.redirect) ? r.redirect : '/scan';
+      } catch {
+        location.href = '/scan';
+      }
+    }
+
+    // ── 京东验证与复制 CK ──
     let jdChecking = false;
 
     async function runJdCheck() {
@@ -307,197 +655,299 @@
       jdChecking = true;
       const btn = $('jdBtn');
       const result = $('jdResult');
-      btn.disabled = true;
-      btn.innerHTML = '<span class="jd-spinner"></span>正在验证...';
-      result.style.display = 'none';
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span>正在验证京东登录…';
+      }
+      if (result) result.style.display = 'none';
       try {
         const resp = await api('POST', '/api/my/jd-check');
-        displayJdResult(resp, 'jdBtn', '📱 验证并获取京东CK');
+        displayJdResult(resp);
       } catch (e) {
-        displayJdError(e, 'jdBtn', '📱 验证并获取京东CK');
+        if (result) {
+          result.className = 'jd-result error';
+          result.style.display = 'block';
+          result.innerHTML = `<div class="jd-title">❌ 请求失败</div><div>${escapeHTML(e.message || '未知错误')}</div>`;
+        }
       } finally {
         jdChecking = false;
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '📱 验证并获取京东CK';
+        }
       }
     }
 
-    // ── 复制京东CK ──
-    async function copyJdCk() {
+    function displayJdResult(resp) {
+      const result = $('jdResult');
+      const copyBtn = $('copyCkBtn');
+      if (!result) return;
+
+      if (resp.status === 'ok') {
+        const ckStr = String(resp.jd_cookie || '');
+        const keyMatch = /(?:^|[;,\s])pt_key=([^;,\s]+)/.exec(ckStr);
+        const pinMatch = /(?:^|[;,\s])(?:pt_pin|pin|jdpin)=([^;,\s]+)/.exec(ckStr);
+        const ptKey = keyMatch ? keyMatch[1] : '';
+        const ptPin = pinMatch ? pinMatch[1] : (resp.pt_pin || '');
+        if (ptKey) {
+          _jdCk = `pt_key=${ptKey};pt_pin=${ptPin};`;
+          result.className = 'jd-result ok';
+          result.style.display = 'block';
+          let decodedPin = ptPin;
+          try { decodedPin = decodeURIComponent(ptPin); } catch {}
+          result.innerHTML = `<div class="jd-title">✅ ${escapeHTML(resp.message || '京东验证成功')}</div>` +
+            (decodedPin ? `<div>京东账号：<strong>${escapeHTML(decodedPin)}</strong></div>` : '');
+          if (copyBtn) copyBtn.style.display = 'inline-flex';
+          return;
+        }
+        _jdCk = '';
+        if (copyBtn) copyBtn.style.display = 'none';
+        result.className = 'jd-result error';
+        result.style.display = 'block';
+        result.innerHTML = `<div class="jd-title">❌ 未获取到有效 pt_key</div><div>请点击下方「重新扫码授权」后重试。</div>`;
+      } else if (resp.status === 'risk') {
+        _jdCk = '';
+        if (copyBtn) copyBtn.style.display = 'none';
+        result.className = 'jd-result risk';
+        result.style.display = 'block';
+        const hasUrl = resp.risk_url && String(resp.risk_url).trim();
+        result.innerHTML = `<div class="jd-title">⚠️ ${escapeHTML(resp.message || '京东登录需要安全二验')}</div>` +
+          (hasUrl
+            ? `<a class="jd-link-btn" href="${escapeHTML(resp.risk_url)}" target="_blank" rel="noopener noreferrer">🔐 立即打开完成京东二验</a>` +
+              `<a class="jd-link-raw" href="${escapeHTML(resp.risk_url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(resp.risk_url)}</a>`
+            : `<div>未返回有效二验链接，请打开手机京东 App 重新登录后再试。</div>`);
+      } else {
+        _jdCk = '';
+        if (copyBtn) copyBtn.style.display = 'none';
+        result.className = 'jd-result error';
+        result.style.display = 'block';
+        result.innerHTML = `<div class="jd-title">❌ ${escapeHTML(resp.message || '验证失败')}</div>`;
+      }
+    }
+
+    function copyJdCk() {
       if (!_jdCk || _jdCk.indexOf('pt_key=') === -1) {
-        showToast('CK格式无效或缺少 pt_key，请重新扫码', true);
+        showToast('尚未获取到有效京东CK', true);
+        return;
+      }
+      copyText(_jdCk, '✅ 京东CK已复制到剪贴板');
+    }
+
+    // ── WxPusher 扫码绑定与测试模块 ──
+    function updateTopPushBadge(bound, maskedUID) {
+      const el = $('summaryPushBadge');
+      if (!el) return;
+      el.innerHTML = bound
+        ? `<span class="tag-pill tag-ok">已绑定 (${escapeHTML(maskedUID || '')})</span>`
+        : `<span class="tag-pill tag-warn">未绑定提醒</span>`;
+    }
+
+    async function loadWxPusherStatus(initial) {
+      try {
+        const data = await api('GET', '/api/my/wxpusher/status');
+        renderWxPusherSection(data);
+        if (data.bound) {
+          stopWxPusherTimers();
+          if (!initial) {
+            showToast('🎉 WxPusher 绑定成功！');
+          }
+        } else if (data.configured && data.qr && !_wxpPollTimer) {
+          startWxPusherPolling();
+        }
+      } catch (e) {
+        const box = $('wxpSectionBody');
+        if (box && initial) {
+          box.innerHTML = `<div style="color:#dc2626;font-size:13px">加载 WxPusher 绑定信息失败：${escapeHTML(e.message || '网络错误')}</div>`;
+        }
+      }
+    }
+
+    function startWxPusherPolling() {
+      stopWxPusherTimers();
+      // 遵循 WxPusher 官方限制：轮询间隔不得小于 10 秒（此处固定 12 秒，且服务端有 >=11 秒硬限流，隐藏标签页与过期自动暂停）
+      _wxpPollTimer = setInterval(async () => {
+        if (document.hidden) return;
+        const now = Math.floor(Date.now() / 1000);
+        if (_wxpExpiresAt > 0 && now >= _wxpExpiresAt) {
+          stopWxPusherTimers();
+          const cd = $('wxpQrCountdown');
+          if (cd) cd.textContent = '二维码已过期，请点击下方「刷新二维码」';
+          return;
+        }
+        await loadWxPusherStatus(false);
+      }, 12000);
+
+      _wxpCountdownTimer = setInterval(() => {
+        const cd = $('wxpQrCountdown');
+        if (!cd || !_wxpExpiresAt) return;
+        const left = _wxpExpiresAt - Math.floor(Date.now() / 1000);
+        if (left <= 0) {
+          cd.textContent = '二维码已过期，请点击「刷新二维码」';
+          stopWxPusherTimers();
+        } else {
+          const m = Math.floor(left / 60);
+          const s = left % 60;
+          cd.textContent = `二维码有效剩余 ${m}分${String(s).padStart(2, '0')}秒 · 扫码关注后本页自动完成绑定`;
+        }
+      }, 1000);
+    }
+
+    function renderWxPusherSection(data) {
+      const box = $('wxpSectionBody');
+      if (!box) return;
+      const downloadUrl = data.download_url || 'https://wxpusher.zjiecode.com/download/';
+      updateTopPushBadge(Boolean(data.bound), data.masked_uid || '');
+
+      if (data.bound) {
+        const srcMap = {
+          scan: '扫码绑定',
+          link: '订阅链接绑定',
+          install_restore: '安装App自动还原',
+          scan_poll: '扫码自动绑定',
+          manual: '手动填写UID',
+          callback: '订阅回调绑定'
+        };
+        const srcText = srcMap[data.source] || data.source || '已关联';
+        box.innerHTML = `
+          <div class="wxp-bound-box">
+            <div style="font-size:15px;font-weight:700;margin-bottom:6px">✅ 已绑定 WxPusher 实时提醒</div>
+            <div style="font-size:13px;line-height:1.7">
+              <div>接收标识：<span class="mono">${escapeHTML(data.masked_uid || '')}</span>（${escapeHTML(srcText)}）</div>
+              <div>绑定时间：${formatTime(data.bound_at)}</div>
+            </div>
+            <div style="margin-top:8px;font-size:12.5px;color:#047857">
+              当青龙或服务端检测到您的账号<strong>触发京东登录二验</strong>或<strong>需要重新扫码授权</strong>时，将自动把链接推送到您的 WxPusher 客户端。
+            </div>
+          </div>
+          <div class="wxp-steps" style="margin-bottom:12px">
+            <strong>💡 推荐体验优化：</strong>打开手机 <strong>WxPusher App → 我的 → 通用 → 通知点击设置</strong>，选择<strong>「原文链接」</strong>，收到二验或重扫通知时点击系统通知即可一步直达处理页面！
+          </div>
+          <div class="action-row">
+            <button class="btn btn-blue btn-sm" id="wxpTestBtn" onclick="sendWxPusherTest()">📨 发送测试通知</button>
+            <button class="btn btn-danger-ghost btn-sm" onclick="unbindWxPusher()">解除 / 更换绑定</button>
+          </div>
+        `;
+        return;
+      }
+
+      if (!data.configured) {
+        box.innerHTML = `
+          <div class="wxp-steps">
+            <div style="font-weight:700;color:#b45309;margin-bottom:4px">⚠️ 服务端尚未配置 WXPUSHER_APP_TOKEN</div>
+            <div>请联系管理员在 YYB 容器环境变量中配置 <code>WXPUSHER_APP_TOKEN</code> 以启用扫码一键绑定；您也可以先安装 <a href="${escapeHTML(downloadUrl)}" target="_blank" rel="noopener noreferrer" style="color:#2563eb">WxPusher 客户端</a> 并手动填入 UID 预先绑定：</div>
+            <div class="uid-input-row">
+              <input class="uid-input" id="manualUidInput" placeholder="输入 UID_ 开头的 WxPusher UID">
+              <button class="btn btn-blue btn-sm" onclick="bindManualUID()">绑定</button>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      const qr = data.qr || null;
+      _wxpExpiresAt = qr && qr.expires_at ? Number(qr.expires_at) : 0;
+
+      let qrHtml = '';
+      if (qr && qr.image_url) {
+        qrHtml = `
+          <div class="wxp-qr-box">
+            <div style="font-size:13px;font-weight:600;color:#111827;margin-bottom:10px">
+              使用 WxPusher App 或微信扫描二维码绑定「${escapeHTML(data.app_name || 'YYB 消息通知')}」
+            </div>
+            <img class="wxp-qr-img" src="${escapeHTML(qr.image_url)}" alt="WxPusher 绑定二维码">
+            <div id="wxpQrCountdown" style="margin-top:10px;font-size:12px;color:#6b7280">
+              扫码关注后本页将自动检测并完成绑定…
+            </div>
+            <div class="action-row" style="margin-top:12px">
+              ${qr.link ? `<a class="btn btn-blue btn-sm" href="${escapeHTML(qr.link)}" target="_blank" rel="noopener noreferrer">📱 手机本机一键打开订阅</a>` : ''}
+              <button class="btn btn-ghost btn-sm" id="wxpRefreshQrBtn" onclick="refreshWxPusherQR()">🔄 刷新二维码</button>
+            </div>
+          </div>
+        `;
+      } else {
+        qrHtml = `
+          <div class="wxp-qr-box">
+            <div style="color:#dc2626;font-size:13px;margin-bottom:10px">${escapeHTML(data.qr_error || '二维码暂未生成')}</div>
+            <button class="btn btn-blue btn-sm" id="wxpRefreshQrBtn" onclick="refreshWxPusherQR()">重新获取绑定二维码</button>
+          </div>
+        `;
+      }
+
+      box.innerHTML = `
+        <div class="wxp-steps">
+          <strong>开启「二验提醒 &amp; 重新扫码提醒」只需两步：</strong>
+          <ol>
+            <li>在手机应用商店或 <a href="${escapeHTML(downloadUrl)}" target="_blank" rel="noopener noreferrer" style="color:#2563eb;font-weight:600">官方下载页</a> 安装 <strong>WxPusher 消息推送平台</strong> App 并登录（支持安卓各厂商系统级后台推送、iOS APNs、鸿蒙及桌面端）；</li>
+            <li>扫描下方专属绑定二维码（手机本机浏览可直接点「手机本机一键打开订阅」），完成后自动关联您的当前账号。</li>
+          </ol>
+        </div>
+        ${qrHtml}
+        <details class="manual-uid-details">
+          <summary>已有 WxPusher UID？点击此处手动输入绑定</summary>
+          <div class="uid-input-row">
+            <input class="uid-input" id="manualUidInput" placeholder="例如：UID_xxxxxxxxxxxxxxxxxxxxxxxxxxxx">
+            <button class="btn btn-ghost btn-sm" onclick="bindManualUID()">手动绑定</button>
+          </div>
+        </details>
+      `;
+    }
+
+    async function refreshWxPusherQR() {
+      const btn = $('wxpRefreshQrBtn');
+      if (btn) { btn.disabled = true; btn.textContent = '正在刷新…'; }
+      try {
+        await api('POST', '/api/my/wxpusher/qrcode');
+        await loadWxPusherStatus(true);
+        showToast('二维码已更新');
+      } catch (e) {
+        showToast('刷新失败：' + (e.message || '未知错误'), true);
+        if (btn) { btn.disabled = false; btn.textContent = '🔄 刷新二维码'; }
+      }
+    }
+
+    async function bindManualUID() {
+      const input = $('manualUidInput');
+      const uid = input ? input.value.trim() : '';
+      if (!uid) {
+        showToast('请输入以 UID_ 开头的 WxPusher UID', true);
         return;
       }
       try {
-        await navigator.clipboard.writeText(_jdCk);
-        showToast('✅ 京东CK已复制到剪贴板');
+        await api('POST', '/api/my/wxpusher/bind', { uid });
+        stopWxPusherTimers();
+        await loadWxPusherStatus(false);
       } catch (e) {
-        const ta = document.createElement('textarea');
-        ta.value = _jdCk;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        try {
-          document.execCommand('copy');
-          showToast('✅ 京东CK已复制到剪贴板');
-        } catch (e2) {
-          showToast('复制失败，请手动复制', true);
-        }
-        document.body.removeChild(ta);
+        showToast(e.message || '绑定失败', true);
       }
     }
 
-    // ── 加载账号信息 ──
-    async function loadMyStatus() {
+    async function unbindWxPusher() {
+      if (!confirm('确定要解除当前账号的 WxPusher 消息推送绑定吗？')) return;
       try {
-        const resp = await api('GET', '/api/my/status');
-        if (resp.is_admin && !resp.account) { location.href = '/admin'; return; }
-        const acc = resp.account || resp;
-        const card = $('userCard');
-        const name = acc.nickname || acc.alias || '微信用户';
-
-        let riskBanner = '';
-        if (acc.jd_risk_url && String(acc.jd_risk_url).trim()) {
-          const now = Math.floor(Date.now() / 1000);
-          const expired = acc.jd_risk_expire_at && acc.jd_risk_expire_at <= now;
-          if (!expired) {
-            const expireStr = acc.jd_risk_expire_at
-              ? `（链接将在 ${new Date(acc.jd_risk_expire_at * 1000).toLocaleTimeString('zh-CN', {hour:'2-digit',minute:'2-digit'})} 失效）`
-              : '';
-            riskBanner = `
-            <div class="jd-result risk" id="jdResult" style="display:block">
-              <div class="jd-title">⚠️ 上次验证需要风险认证</div>
-              <div>请点击下方链接在新窗口中完成认证，完成后回到本页点击「重新验证」${escapeHTML(expireStr)}</div>
-              <a class="jd-link" href="${escapeHTML(acc.jd_risk_url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(acc.jd_risk_url)}</a>
-            </div>`;
-          } else {
-            riskBanner = `<div class="jd-result" id="jdResult"></div>`;
-          }
-        } else {
-          riskBanner = `<div class="jd-result" id="jdResult"></div>`;
-        }
-
-        card.innerHTML = `
-          <div class="card-header">
-            <div class="avatar">
-              <img src="/api/my/avatar" onerror="this.style.display='none';this.parentElement.textContent='${escapeHTML(name.slice(0,1))}'">
-            </div>
-            <div>
-              <h1>${escapeHTML(name)}</h1>
-              <div class="status-line">${statusBadge(acc.status)}</div>
-            </div>
-          </div>
-          <div class="card-body">
-            <div class="info-row">
-              <span class="label">OpenID</span>
-              <span class="value" style="font-size:12px;font-family:monospace">${escapeHTML(acc.openid)}</span>
-            </div>
-            <div class="info-row">
-              <span class="label">UIN</span>
-              <span class="value">${escapeHTML(acc.uin ?? '—')}</span>
-            </div>
-            <div class="info-row">
-              <span class="label">账号状态</span>
-              <span>${statusBadge(acc.status)}</span>
-            </div>
-            <div class="info-row">
-              <span class="label">最后检查</span>
-              <span class="value">${formatTime(acc.last_checked_at)}</span>
-            </div>
-            <div class="info-row">
-              <span class="label">创建时间</span>
-              <span class="value">${formatTime(acc.created_at)}</span>
-            </div>
-            ${riskBanner}
-          </div>
-          <div class="card-footer" style="padding-top:24px">
-            <button class="btn btn-jd" id="jdBtn" onclick="runJdCheck()">📱 验证并获取京东CK</button>
-            <button class="btn btn-copy-ck" id="copyCkBtn" onclick="copyJdCk()" style="display:none;width:100%;margin-bottom:12px">📋 复制京东CK</button>
-            <a class="btn btn-ghost" href="/scan" style="width:100%">重新扫码</a>
-            ${resp.is_admin ? '<a class="btn btn-ghost" href="/admin" style="width:100%;margin-top:12px">管理后台</a>' : ''}
-          </div>
-          <div id="wxBindSection" style="padding:20px 32px;border-top:1px solid #ebeef5">
-            <div style="font-size:15px;font-weight:600;margin-bottom:12px;color:#303133">📱 微信通知绑定</div>
-            <div id="wxBindContent" style="font-size:13px;color:#606266">加载中…</div>
-          </div>
-        `;
+        await api('POST', '/api/my/wxpusher/unbind');
+        stopWxPusherTimers();
+        showToast('已解除绑定');
+        await loadWxPusherStatus(true);
       } catch (e) {
-        $('userCard').innerHTML = `
-          <div class="error-box">
-            <p style="font-size:16px;margin-bottom:12px">无法获取账号信息</p>
-            <p style="font-size:13px;color:#909399;margin-bottom:20px">${escapeHTML(e.message || '请重新扫码登录')}</p>
-            <a class="btn btn-ghost" href="/scan">扫码登录</a>
-          </div>
-        `;
+        showToast(e.message || '解除绑定失败', true);
       }
     }
 
+    async function sendWxPusherTest() {
+      const btn = $('wxpTestBtn');
+      if (btn) { btn.disabled = true; btn.textContent = '发送中…'; }
+      try {
+        const res = await api('POST', '/api/my/wxpusher/test');
+        showToast(res.message || '✅ 测试消息已发送，请查看 WxPusher App');
+      } catch (e) {
+        showToast('发送失败：' + (e.message || '请检查配置'), true);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '📨 发送测试通知'; }
+      }
+    }
+
+    window.addEventListener('beforeunload', stopWxPusherTimers);
     loadMyStatus();
-
-    // ── 微信通知绑定 ──
-    async function loadWxBindStatus() {
-      try {
-        const resp = await api('POST', '/api/wx/bind-status');
-        const el = $('wxBindContent');
-        if (!el) return;
-        if (resp.bound) {
-          el.innerHTML = `
-            <div style="display:flex;align-items:center;gap:8px">
-              <span style="color:#67c23a;font-size:16px">✅</span>
-              <span>已绑定微信公众号「${escapeHTML(resp.gzh_name || '3DS电影')}」</span>
-            </div>
-            <div style="margin-top:8px;color:#909399;font-size:12px">在公众号发送「yyb 取件」可获取登录状态和京东验证结果通知</div>
-          `;
-        } else {
-          el.innerHTML = `
-            <div style="margin-bottom:12px;color:#606266">绑定后可在公众号接收登录状态和京东验证结果通知</div>
-            <div id="wxBindCodeArea" style="margin-bottom:16px"></div>
-            <div id="wxQrArea" style="text-align:center"></div>
-            <button class="btn btn-ghost" id="wxGenBtn" onclick="genBindCode()" style="margin-top:12px;width:100%">生成绑定码</button>
-          `;
-          showBindCode(resp.bind_code || '', resp.gzh_link, resp.gzh_name);
-        }
-      } catch (e) {
-        const el = $('wxBindContent');
-        if (el) el.innerHTML = '<span style="color:#909399">绑定信息加载失败</span>';
-      }
-    }
-
-    async function genBindCode() {
-      const btn = $('wxGenBtn');
-      if (btn) { btn.disabled = true; btn.textContent = '生成中…'; }
-      try {
-        const resp = await api('POST', '/api/wx/bind-code');
-        showBindCode(resp.bind_code, resp.gzh_link, resp.gzh_name);
-      } catch (e) {
-        if (btn) { btn.disabled = false; btn.textContent = '生成绑定码'; }
-        alert('生成失败：' + (e.message || '未知错误'));
-      }
-    }
-
-    function showBindCode(code, gzhLink, gzhName) {
-      const codeArea = $('wxBindCodeArea');
-      const qrArea = $('wxQrArea');
-      const btn = $('wxGenBtn');
-      if (btn) { btn.disabled = false; btn.textContent = '重新生成绑定码'; }
-      const gzhDisplayName = gzhName || '3DS电影';
-      if (codeArea && code) {
-        codeArea.innerHTML = `
-          <div style="font-size:12px;color:#909399;margin-bottom:6px">您的绑定码：</div>
-          <div style="font-size:28px;font-weight:700;letter-spacing:6px;color:#409eff;text-align:center;padding:8px 0">${escapeHTML(code)}</div>
-          <div style="font-size:12px;color:#909399;text-align:center">在公众号发送「yyb 绑定 ${escapeHTML(code)}」完成绑定</div>
-        `;
-      }
-      if (qrArea && gzhLink) {
-        qrArea.innerHTML = `
-          <div style="font-size:12px;color:#909399;margin-bottom:8px" id="wxQrLabel">扫码关注公众号「${escapeHTML(gzhDisplayName)}」</div>
-          <img src="${escapeHTML(gzhLink)}" alt="公众号二维码" style="max-width:160px;border-radius:8px;border:1px solid #ebeef5" onerror="this.style.display='none';document.getElementById('wxQrLabel').innerHTML='公众号「${escapeHTML(gzhDisplayName)}」二维码加载失败，请检查静态资源路径'">
-        `;
-      } else if (qrArea) {
-        qrArea.innerHTML = `<div style="font-size:12px;color:#909399">公众号「${escapeHTML(gzhDisplayName)}」二维码未配置</div>`;
-      }
-    }
-
-    setTimeout(loadWxBindStatus, 500);
   </script>
 </body>
 </html>
