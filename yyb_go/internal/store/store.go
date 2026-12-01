@@ -94,6 +94,17 @@ CREATE TABLE IF NOT EXISTS app_settings (
     value      TEXT NOT NULL,
     updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS wxpusher_bindings (
+    wechat_account_id INTEGER PRIMARY KEY REFERENCES wechat_accounts(id) ON DELETE CASCADE,
+    wxpusher_uid      TEXT    NOT NULL,
+    source            TEXT    NOT NULL DEFAULT '',
+    bound_at          INTEGER NOT NULL,
+    updated_at        INTEGER NOT NULL,
+    last_risk_push_at INTEGER NOT NULL DEFAULT 0,
+    last_scan_push_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_wxpusher_uid ON wxpusher_bindings(wxpusher_uid);
 `
 
 var defaultFeatures = []Feature{
@@ -137,8 +148,20 @@ type AccountPublic struct {
 	JdRiskExpireAt *int64  `json:"jd_risk_expire_at,omitempty"`
 	JdCookie       *string `json:"jd_cookie,omitempty"`
 	LastCheckedAt  *int64  `json:"last_checked_at"`
+	WxPusherBound  bool    `json:"wxpusher_bound"`
+	WxPusherUID    string  `json:"wxpusher_uid,omitempty"`
 	CreatedAt      int64   `json:"created_at"`
 	UpdatedAt      int64   `json:"updated_at"`
+}
+
+type WxPusherBinding struct {
+	WechatAccountID int64  `json:"wechat_account_id"`
+	WxPusherUID     string `json:"wxpusher_uid"`
+	Source          string `json:"source"`
+	BoundAt         int64  `json:"bound_at"`
+	UpdatedAt       int64  `json:"updated_at"`
+	LastRiskPushAt  int64  `json:"last_risk_push_at"`
+	LastScanPushAt  int64  `json:"last_scan_push_at"`
 }
 
 type SessionRow struct {
@@ -903,4 +926,102 @@ func randomBindCode() string {
 		return fmt.Sprintf("%06d", time.Now().UnixNano()%900000+100000)
 	}
 	return fmt.Sprintf("%06d", n.Int64()+100000)
+}
+
+// MaskWxPusherUID masks a WxPusher UID (e.g. "UID_abcdef123456" -> "UID_abcd****3456") for safe UI display.
+func MaskWxPusherUID(uid string) string {
+	uid = strings.TrimSpace(uid)
+	if uid == "" {
+		return ""
+	}
+	if len(uid) <= 10 {
+		return uid[:min(4, len(uid))] + "****"
+	}
+	return uid[:8] + "****" + uid[len(uid)-4:]
+}
+
+// UpsertWxPusherBinding binds or updates the WxPusher UID for a YYB account.
+func (db *DB) UpsertWxPusherBinding(ctx context.Context, accountID int64, uid, source string) (*WxPusherBinding, error) {
+	uid = strings.TrimSpace(uid)
+	if accountID <= 0 || uid == "" {
+		return nil, fmt.Errorf("account_id and wxpusher_uid are required")
+	}
+	now := time.Now().Unix()
+	_, err := db.sql.ExecContext(ctx,
+		`INSERT INTO wxpusher_bindings(wechat_account_id, wxpusher_uid, source, bound_at, updated_at, last_risk_push_at, last_scan_push_at)
+		 VALUES(?, ?, ?, ?, ?, 0, 0)
+		 ON CONFLICT(wechat_account_id) DO UPDATE SET
+		 wxpusher_uid=excluded.wxpusher_uid,
+		 source=excluded.source,
+		 bound_at=CASE WHEN wxpusher_bindings.wxpusher_uid != excluded.wxpusher_uid THEN excluded.bound_at ELSE wxpusher_bindings.bound_at END,
+		 updated_at=excluded.updated_at`,
+		accountID, uid, strings.TrimSpace(source), now, now,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return db.GetWxPusherBinding(ctx, accountID)
+}
+
+// GetWxPusherBinding retrieves the WxPusher binding for an account, or sql.ErrNoRows if unbound.
+func (db *DB) GetWxPusherBinding(ctx context.Context, accountID int64) (*WxPusherBinding, error) {
+	var b WxPusherBinding
+	err := db.sql.QueryRowContext(ctx,
+		`SELECT wechat_account_id, wxpusher_uid, source, bound_at, updated_at, last_risk_push_at, last_scan_push_at
+		 FROM wxpusher_bindings WHERE wechat_account_id=?`,
+		accountID,
+	).Scan(&b.WechatAccountID, &b.WxPusherUID, &b.Source, &b.BoundAt, &b.UpdatedAt, &b.LastRiskPushAt, &b.LastScanPushAt)
+	if err != nil {
+		return nil, err
+	}
+	return &b, nil
+}
+
+// DeleteWxPusherBinding removes the WxPusher binding for an account.
+func (db *DB) DeleteWxPusherBinding(ctx context.Context, accountID int64) error {
+	_, err := db.sql.ExecContext(ctx, "DELETE FROM wxpusher_bindings WHERE wechat_account_id=?", accountID)
+	return err
+}
+
+// ListWxPusherBindingsMap returns all active WxPusher bindings indexed by wechat_account_id.
+func (db *DB) ListWxPusherBindingsMap(ctx context.Context) (map[int64]*WxPusherBinding, error) {
+	rows, err := db.sql.QueryContext(ctx,
+		`SELECT wechat_account_id, wxpusher_uid, source, bound_at, updated_at, last_risk_push_at, last_scan_push_at
+		 FROM wxpusher_bindings`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[int64]*WxPusherBinding)
+	for rows.Next() {
+		var b WxPusherBinding
+		if err := rows.Scan(&b.WechatAccountID, &b.WxPusherUID, &b.Source, &b.BoundAt, &b.UpdatedAt, &b.LastRiskPushAt, &b.LastScanPushAt); err != nil {
+			return nil, err
+		}
+		bCopy := b
+		out[b.WechatAccountID] = &bCopy
+	}
+	return out, rows.Err()
+}
+
+// MarkWxPusherNotified updates or resets per-event push cooldown timestamps.
+func (db *DB) MarkWxPusherNotified(ctx context.Context, accountID int64, kind string, ts int64) error {
+	var query string
+	switch kind {
+	case "risk":
+		query = "UPDATE wxpusher_bindings SET last_risk_push_at=?, updated_at=? WHERE wechat_account_id=?"
+	case "rescan":
+		query = "UPDATE wxpusher_bindings SET last_scan_push_at=?, updated_at=? WHERE wechat_account_id=?"
+	case "clear_risk":
+		ts = 0
+		query = "UPDATE wxpusher_bindings SET last_risk_push_at=?, updated_at=? WHERE wechat_account_id=?"
+	case "clear_rescan":
+		ts = 0
+		query = "UPDATE wxpusher_bindings SET last_scan_push_at=?, updated_at=? WHERE wechat_account_id=?"
+	default:
+		return fmt.Errorf("unknown notify kind: %s", kind)
+	}
+	_, err := db.sql.ExecContext(ctx, query, ts, time.Now().Unix(), accountID)
+	return err
 }
