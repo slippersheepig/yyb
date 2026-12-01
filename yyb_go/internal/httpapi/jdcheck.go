@@ -170,6 +170,7 @@ func (a *App) callAutopost(ctx context.Context, acc *store.WechatAccount) (JDChe
 			result.JdCookie = fmt.Sprintf("pt_key=%s;pt_pin=%s;", result.PTKey, result.Pin)
 			result.Message = "京东登录成功"
 			_ = a.db.SetJdRiskURL(ctx, acc.ID, "")
+			_ = a.db.MarkWxPusherNotified(ctx, acc.ID, "clear_risk", 0)
 		}
 
 	case "risk":
@@ -177,6 +178,11 @@ func (a *App) callAutopost(ctx context.Context, acc *store.WechatAccount) (JDChe
 			result.RiskExpireAt = time.Now().Add(riskURLTTL).Unix()
 			result.Message = "京东返回二验，请点击下方链接完成认证后重新验证\n如返回无效链接，则需在手机重新登录京东APP"
 			_ = a.db.SetJdRiskURLWithExpiry(ctx, acc.ID, apResp.RiskURL, riskURLTTL)
+			go func(account *store.WechatAccount, pin, rURL string) {
+				pushCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				a.notifyAccountJdRisk(pushCtx, account, pin, rURL, false)
+			}(acc, result.Pin, apResp.RiskURL)
 		} else {
 			result.Status = "error"
 			if apResp.Message != "" {
