@@ -164,6 +164,15 @@ func TestWxPusherBindingCallbackAndIframeAlertPush(t *testing.T) {
 	if !strings.Contains(content, "G****") || !strings.Contains(content, "张*") || strings.Contains(content, "Green") || strings.Contains(content, "张三") {
 		t.Fatalf("expected masked usernames in WxPusher HTML, got: %s", content)
 	}
+	if !strings.Contains(content, "prefers-color-scheme:dark") || strings.Contains(content, "background:#ffffff") {
+		t.Fatalf("expected theme-adaptive dark-mode CSS without hardcoded white bg, got: %s", content)
+	}
+
+	// Welcome message must NOT include /my link or "查看我的账号状态" button.
+	_, welcomeHTML, welcomeURL := app.buildBindWelcomeMessage(acc)
+	if welcomeURL != "" || strings.Contains(welcomeHTML, "/my") || strings.Contains(welcomeHTML, "查看我的账号状态") {
+		t.Fatalf("welcome message should not contain /my link or button: url=%q html=%s", welcomeURL, welcomeHTML)
+	}
 
 	// Immediate duplicate call must hit 3h cooldown without re-sending.
 	dupReq := httptest.NewRequest(http.MethodPost, "/api/wx/notify", bytes.NewReader(notifyBody))
