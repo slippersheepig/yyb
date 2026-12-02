@@ -119,6 +119,11 @@ func (a *App) RequireUserAuth() gin.HandlerFunc {
 				return
 			}
 		}
+		if c.Request.Method == http.MethodGet && c.Request.URL.Path == "/my" {
+			c.Redirect(http.StatusFound, "/scan")
+			c.Abort()
+			return
+		}
 		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": 401, "msg": "unauthorized", "data": nil})
 	}
 }
