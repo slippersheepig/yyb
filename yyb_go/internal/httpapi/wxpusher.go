@@ -402,23 +402,24 @@ func (a *App) sendWxPusherMessage(ctx context.Context, uids []string, summary, h
 //   3. Target URL passed via top-level API "url" field AND rendered as an explicit
 //      clickable button + <copy> button inside the正文 iframe.
 
-func buildWxPusherCardHTML(badgeBg, badgeColor, badgeText, title string, rows [][2]string, note, actionLabel, actionURL string) string {
+func buildWxPusherCardHTML(badgeBg, badgeBorder, badgeColor, badgeText, title string, rows [][2]string, note, actionLabel, actionURL string) string {
 	var b strings.Builder
-	b.WriteString(`<div class="yyb-wxp-card" style="box-sizing:border-box;max-width:100%;margin:0 auto;padding:18px 16px;border-radius:12px;border:1px solid #e5e7eb;background:#ffffff;color:#1f2937;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;line-height:1.6;font-size:14px;">`)
-	b.WriteString(`<div style="margin-bottom:10px;"><span style="display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;background:` + badgeBg + `;color:` + badgeColor + `;">` + html.EscapeString(badgeText) + `</span></div>`)
-	b.WriteString(`<div style="font-size:17px;font-weight:700;color:#111827;margin-bottom:12px;">` + html.EscapeString(title) + `</div>`)
+	b.WriteString(`<style>.yyb-wxp-card{color-scheme:light dark}@media (prefers-color-scheme:dark){.yyb-wxp-card{background:rgba(255,255,255,0.05)!important;border-color:rgba(255,255,255,0.14)!important;color:#e5e7eb!important}.yyb-wxp-box{background:rgba(255,255,255,0.06)!important;border-color:rgba(255,255,255,0.12)!important}.yyb-wxp-copy{background:rgba(255,255,255,0.1)!important;border-color:rgba(255,255,255,0.18)!important;color:#e5e7eb!important}}</style>`)
+	b.WriteString(`<div class="yyb-wxp-card" style="box-sizing:border-box;max-width:100%;margin:0 auto;padding:18px 16px;border-radius:12px;border:1px solid rgba(127,127,127,0.22);background:rgba(127,127,127,0.05);color:inherit;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;line-height:1.65;font-size:14px;">`)
+	b.WriteString(`<div style="margin-bottom:10px;"><span style="display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;background:` + badgeBg + `;border:1px solid ` + badgeBorder + `;color:` + badgeColor + `;">` + html.EscapeString(badgeText) + `</span></div>`)
+	b.WriteString(`<div style="font-size:17px;font-weight:700;margin-bottom:12px;">` + html.EscapeString(title) + `</div>`)
 	if len(rows) > 0 {
-		b.WriteString(`<div style="background:#f9fafb;border:1px solid #f3f4f6;border-radius:8px;padding:10px 12px;margin-bottom:14px;">`)
+		b.WriteString(`<div class="yyb-wxp-box" style="background:rgba(127,127,127,0.08);border:1px solid rgba(127,127,127,0.15);border-radius:8px;padding:10px 12px;margin-bottom:14px;">`)
 		for _, r := range rows {
 			if r[1] == "" {
 				continue
 			}
-			b.WriteString(`<div style="margin:4px 0;word-break:break-all;"><span style="color:#6b7280;">` + html.EscapeString(r[0]) + `：</span><strong style="color:#111827;">` + html.EscapeString(r[1]) + `</strong></div>`)
+			b.WriteString(`<div style="margin:4px 0;word-break:break-all;"><span style="opacity:0.7;">` + html.EscapeString(r[0]) + `：</span><strong>` + html.EscapeString(r[1]) + `</strong></div>`)
 		}
 		b.WriteString(`</div>`)
 	}
 	if note != "" {
-		b.WriteString(`<div style="color:#374151;margin-bottom:14px;word-break:break-word;">` + html.EscapeString(note) + `</div>`)
+		b.WriteString(`<div style="opacity:0.9;margin-bottom:12px;word-break:break-word;">` + html.EscapeString(note) + `</div>`)
 	}
 	if actionURL != "" {
 		escURL := html.EscapeString(actionURL)
@@ -426,10 +427,10 @@ func buildWxPusherCardHTML(badgeBg, badgeColor, badgeText, title string, rows []
 			actionLabel = "立即打开处理"
 		}
 		b.WriteString(`<div style="margin:14px 0 10px;"><a href="` + escURL + `" target="_blank" rel="noopener noreferrer" style="display:block;box-sizing:border-box;width:100%;text-align:center;padding:11px 16px;border-radius:8px;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;">` + html.EscapeString(actionLabel) + `</a></div>`)
-		b.WriteString(`<div style="margin-bottom:10px;text-align:center;"><copy data-clipboard-text="` + escURL + `" style="display:inline-block;padding:6px 14px;border-radius:6px;background:#f3f4f6;color:#374151;font-size:12px;cursor:pointer;">📋 复制链接地址</copy></div>`)
-		b.WriteString(`<div style="font-size:12px;color:#6b7280;word-break:break-all;background:#f9fafb;padding:8px 10px;border-radius:6px;">链接：` + escURL + `</div>`)
+		b.WriteString(`<div style="margin-bottom:10px;text-align:center;"><copy class="yyb-wxp-copy" data-clipboard-text="` + escURL + `" style="display:inline-block;padding:6px 14px;border-radius:6px;background:rgba(127,127,127,0.12);border:1px solid rgba(127,127,127,0.22);color:inherit;font-size:12px;cursor:pointer;">📋 复制链接地址</copy></div>`)
+		b.WriteString(`<div class="yyb-wxp-box" style="font-size:12px;opacity:0.75;word-break:break-all;background:rgba(127,127,127,0.07);border:1px solid rgba(127,127,127,0.14);padding:8px 10px;border-radius:6px;">链接：` + escURL + `</div>`)
+		b.WriteString(`<div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(127,127,127,0.16);font-size:12px;opacity:0.62;">小贴士：在 WxPusher App「我的 → 通用 → 通知点击设置」中选择「原文链接」，点击系统通知即可一步直达目标页面。</div>`)
 	}
-	b.WriteString(`<div style="margin-top:12px;padding-top:10px;border-top:1px solid #f3f4f6;font-size:12px;color:#9ca3af;">小贴士：在 WxPusher App「我的 → 通用 → 通知点击设置」中选择「原文链接」，点击系统通知即可一步直达目标页面。</div>`)
 	b.WriteString(`</div>`)
 	return b.String()
 }
@@ -440,20 +441,19 @@ func (a *App) buildBindWelcomeMessage(acc *store.WechatAccount) (summary, htmlBo
 		wxMasked = maskDisplayName(acc.OpenID)
 	}
 	nowStr := time.Now().Format("2006-01-02 15:04:05")
-	myURL := a.publicWebURL("/my")
 	summary = "✅ 账号通知绑定成功"
 	htmlBody = buildWxPusherCardHTML(
-		"#ecfdf5", "#059669", "绑定成功",
+		"rgba(16,185,129,0.15)", "rgba(16,185,129,0.35)", "#10b981", "绑定成功",
 		"WxPusher 消息提醒已开启",
 		[][2]string{
 			{"绑定微信", wxMasked},
 			{"绑定时间", nowStr},
 		},
 		"当您的账号触发「京东登录二验」或「应用宝授权过期需重新扫码」时，系统将第一时间向您的 WxPusher 客户端发送提醒。",
-		"查看我的账号状态",
-		myURL,
+		"",
+		"",
 	)
-	return summary, htmlBody, myURL
+	return summary, htmlBody, ""
 }
 
 func (a *App) buildJdRiskMessage(acc *store.WechatAccount, jdPin, riskURL string) (summary, htmlBody, targetURL string) {
@@ -472,7 +472,7 @@ func (a *App) buildJdRiskMessage(acc *store.WechatAccount, jdPin, riskURL string
 	}
 	rows = append(rows, [2]string{"触发时间", nowStr})
 	htmlBody = buildWxPusherCardHTML(
-		"#fffbeb", "#d97706", "需要安全认证",
+		"rgba(245,158,11,0.16)", "rgba(245,158,11,0.38)", "#d97706", "需要安全认证",
 		"京东登录触发二次验证",
 		rows,
 		"请在手机微信或常用浏览器中打开下方二验链接完成安全验证。验证通过后，后续定时任务将自动为您续期 Cookie。",
@@ -503,7 +503,7 @@ func (a *App) buildRescanMessage(acc *store.WechatAccount, jdPin string) (summar
 		note += "（请联系管理员确认扫码地址 /scan）"
 	}
 	htmlBody = buildWxPusherCardHTML(
-		"#fef2f2", "#dc2626", "授权已过期",
+		"rgba(239,68,68,0.15)", "rgba(239,68,68,0.35)", "#ef4444", "授权已过期",
 		"请重新扫码恢复自动续期",
 		rows,
 		note,
@@ -800,9 +800,8 @@ func (a *App) handleMyWxPusherTest(w http.ResponseWriter, r *http.Request) {
 	if wxMasked == "" {
 		wxMasked = maskDisplayName(acc.OpenID)
 	}
-	myURL := a.publicWebURL("/my")
 	htmlBody := buildWxPusherCardHTML(
-		"#eff6ff", "#2563eb", "通道测试",
+		"rgba(59,130,246,0.15)", "rgba(59,130,246,0.35)", "#3b82f6", "通道测试",
 		"WxPusher 实时通知测试成功",
 		[][2]string{
 			{"绑定微信", wxMasked},
@@ -810,10 +809,10 @@ func (a *App) handleMyWxPusherTest(w http.ResponseWriter, r *http.Request) {
 			{"发送时间", time.Now().Format("2006-01-02 15:04:05")},
 		},
 		"如果您在 WxPusher 客户端中看到了这条消息，说明后续「京东登录二验链接」和「重新扫码提醒」都能实时送达。",
-		"打开我的账号页面",
-		myURL,
+		"",
+		"",
 	)
-	if err := a.sendWxPusherMessage(r.Context(), []string{binding.WxPusherUID}, "🔔 YYB 消息推送通道测试", htmlBody, myURL); err != nil {
+	if err := a.sendWxPusherMessage(r.Context(), []string{binding.WxPusherUID}, "🔔 YYB 消息推送通道测试", htmlBody, ""); err != nil {
 		writeError(w, http.StatusFailedDependency, err.Error())
 		return
 	}
