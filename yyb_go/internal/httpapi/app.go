@@ -100,7 +100,7 @@ func NewApp(cfg Config) (*App, error) {
 		cfg.KeepAliveAhead = 5 * time.Minute
 	}
 	if cfg.QRSessionTTL == 0 {
-		cfg.QRSessionTTL = 5 * time.Minute
+		cfg.QRSessionTTL = 10 * time.Minute
 	}
 	res, err := ensureResources(cfg.ResourceRoot)
 	if err != nil {
@@ -384,13 +384,8 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	// Check admin session; redirect to login if not authenticated
-	cookie, err := r.Cookie("yyb_admin")
-	if err != nil || !a.webAuth.IsValidAdmin(cookie.Value) {
-		http.Redirect(w, r, "/login", http.StatusFound)
-		return
-	}
-	serveFileOrText(w, r, filepath.Join(a.resources.Templates, "index.html"), fallbackIndexHTML)
+	// Serve the user-facing scan homepage directly at "/" (admin dashboard remains at "/admin").
+	serveFileOrText(w, r, filepath.Join(a.resources.Templates, "scan.html"), fallbackScanHTML)
 }
 
 func (a *App) handleScan(w http.ResponseWriter, r *http.Request) {
@@ -593,6 +588,21 @@ func (a *App) handleQR(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "qr session not found")
 			return
 		}
+		sess.LockConfirm()
+		defer sess.UnlockConfirm()
+
+		// Idempotent fast-path: if an earlier confirm request already stored the account
+		// (e.g. client retried after a transient proxy/network drop), return the same account
+		// and refresh the user session cookie instead of failing with 404 qr session not found.
+		if confirmedID := sess.GetConfirmedAccountID(); confirmedID > 0 {
+			if existingAcc, getErr := a.db.GetAccount(r.Context(), confirmedID); getErr == nil && existingAcc != nil {
+				if userToken, tokErr := a.db.CreateUserSession(r.Context(), existingAcc.ID, 7*24*time.Hour); tokErr == nil && userToken != "" {
+					http.SetCookie(w, sessionCookie(r, "yyb_user", userToken, time.Now().Add(7*24*time.Hour)))
+				}
+				writeJSON(w, http.StatusOK, gin.H{"account": existingAcc.Public(), "redirect": "/my"})
+				return
+			}
+		}
 		result, err := a.qr.GetLoginBuffer(r.Context(), sess)
 		if err != nil {
 			writeError(w, http.StatusConflict, "buffer not ready: "+err.Error())
@@ -607,8 +617,9 @@ func (a *App) handleQR(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		a.dropQRSession(sessionID)
-		// Create a user session and set cookie for the scanning user.
+		sess.SetConfirmedAccountID(acc.ID)
+		_ = os.Remove(a.resources.qrPath(sessionID))
+		// Keep session entry briefly until pruneQR() expires it so duplicate/retried confirm calls stay idempotent.
 		userToken, err := a.db.CreateUserSession(r.Context(), acc.ID, 7*24*time.Hour)
 		if err == nil && userToken != "" {
 			http.SetCookie(w, sessionCookie(r, "yyb_user", userToken, time.Now().Add(7*24*time.Hour)))
@@ -1452,7 +1463,7 @@ func (a *App) cleanupQR(keep map[string]bool) {
 }
 
 func terminalQR(status string) bool {
-	return status == "expired" || status == "cancelled" || status == "unknown"
+	return status == "expired" || status == "cancelled"
 }
 
 type apiEnvelope struct {
