@@ -3,96 +3,887 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>扫码登录</title>
+  <title>京东自动续期平台 — 微信扫码登录</title>
   <style>
-    *,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
-    body{background:#f0f2f5;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#1a1a2e}
-    .card{background:#fff;width:400px;max-width:calc(100% - 32px);border-radius:14px;box-shadow:0 4px 24px rgba(0,0,0,.06);padding:36px;text-align:center}
-    @media(max-width:480px){.card{padding:24px 16px}.title{font-size:18px}.qr-wrap{width:180px;height:180px}.btn{padding:9px 16px;font-size:13px}}
-    .title{font-size:20px;font-weight:700;margin-bottom:6px}
-    .sub{font-size:14px;color:#909399;margin-bottom:24px}
-    .qr-wrap{width:220px;height:220px;margin:0 auto 20px;border:1px solid #e8e8e8;border-radius:10px;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#fafafa}
-    .qr-wrap img{width:100%;height:100%;object-fit:contain}
-    .status{font-size:14px;margin-bottom:16px;min-height:22px;font-weight:500}
-    .s-pending{color:#909399}.s-scanned{color:#409eff}.s-ok{color:#52c41a}.s-err{color:#ff4d4f}
-    .countdown{font-size:12px;color:#c0c4cc;margin-bottom:20px;min-height:16px}
-    .acc-box{background:#f6ffed;border:1px solid #c2e7b0;border-radius:8px;padding:14px;margin-bottom:20px;text-align:left;font-size:13px;display:none}
-    .acc-box b{color:#52c41a}
-    .actions{display:flex;gap:10px;justify-content:center}
-    .btn{padding:10px 20px;border:none;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;text-decoration:none}
-    .btn-primary{background:#1a1a2e;color:#fff}.btn-primary:hover{background:#2d2d44}
-    .btn-ghost{background:#f5f5f5;color:#606266}.btn-ghost:hover{background:#e8e8e8}
-    .spinner{width:40px;height:40px;border:3px solid #f0f0f0;border-top-color:#409eff;border-radius:50%;animation:spin 1s linear infinite;margin:0 auto}
-    @keyframes spin{to{transform:rotate(360deg)}}
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+    :root {
+      --bg: #f3f6fb;
+      --bg-accent: radial-gradient(circle at 15% 15%, rgba(37, 99, 235, 0.08), transparent 45%),
+                   radial-gradient(circle at 85% 10%, rgba(79, 70, 229, 0.07), transparent 40%);
+      --card: #ffffff;
+      --card-soft: #f8fafc;
+      --border: #e5e9f2;
+      --ink: #111827;
+      --ink-sub: #4b5563;
+      --muted: #6b7280;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --primary-soft: rgba(37, 99, 235, 0.1);
+      --success: #059669;
+      --success-soft: rgba(16, 185, 129, 0.12);
+      --warn: #d97706;
+      --warn-soft: rgba(245, 158, 11, 0.12);
+      --danger: #dc2626;
+      --danger-soft: rgba(239, 68, 68, 0.12);
+      --shadow: 0 8px 28px rgba(15, 23, 42, 0.06);
+      --qr-border: #e2e8f0;
+    }
+
+    html[data-theme="dark"] {
+      --bg: #0f172a;
+      --bg-accent: radial-gradient(circle at 15% 15%, rgba(59, 130, 246, 0.14), transparent 45%),
+                   radial-gradient(circle at 85% 10%, rgba(99, 102, 241, 0.12), transparent 40%);
+      --card: #1e293b;
+      --card-soft: #162032;
+      --border: #334155;
+      --ink: #f1f5f9;
+      --ink-sub: #cbd5e1;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --primary-soft: rgba(59, 130, 246, 0.18);
+      --success: #10b981;
+      --success-soft: rgba(16, 185, 129, 0.18);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.16);
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.16);
+      --shadow: 0 10px 30px rgba(0, 0, 0, 0.32);
+      --qr-border: #475569;
+    }
+
+    body {
+      min-height: 100vh;
+      background-color: var(--bg);
+      background-image: var(--bg-accent);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.6;
+      transition: background-color 0.25s ease, color 0.25s ease;
+    }
+
+    /* Top Navigation Bar */
+    .topbar {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 18px 20px 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--ink);
+    }
+    .brand-logo {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 17px;
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.28);
+      flex-shrink: 0;
+    }
+    .brand-text h1 {
+      font-size: 17px;
+      font-weight: 700;
+      line-height: 1.25;
+    }
+    .brand-text p {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .nav-pill {
+      padding: 6px 13px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--ink-sub);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: border-color 0.2s, color 0.2s, background 0.2s;
+    }
+    .nav-pill:hover {
+      border-color: var(--primary);
+      color: var(--primary);
+    }
+    .nav-pill.my-logged {
+      background: var(--success-soft);
+      border-color: rgba(16, 185, 129, 0.35);
+      color: var(--success);
+    }
+
+    /* Main Grid */
+    .main-container {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 14px 20px 36px;
+      display: grid;
+      grid-template-columns: 390px 1fr;
+      gap: 22px;
+      align-items: start;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      box-shadow: var(--shadow);
+    }
+
+    /* Left Column: QR Scan Card */
+    .scan-card {
+      padding: 28px 24px 24px;
+      text-align: center;
+      position: sticky;
+      top: 18px;
+    }
+    .scan-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 10px;
+    }
+    .scan-title {
+      font-size: 21px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+    .scan-sub {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 16px;
+    }
+    .camera-tip {
+      background: var(--warn-soft);
+      border: 1px solid rgba(245, 158, 11, 0.3);
+      color: var(--warn);
+      border-radius: 10px;
+      padding: 9px 12px;
+      font-size: 12px;
+      line-height: 1.5;
+      margin-bottom: 18px;
+      text-align: left;
+    }
+
+    .qr-wrap {
+      width: 228px;
+      height: 228px;
+      margin: 0 auto 16px;
+      border: 1.5px solid var(--qr-border);
+      border-radius: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      background: #ffffff;
+      padding: 8px;
+      position: relative;
+    }
+    .qr-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+    .qr-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.76);
+      color: #ffffff;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 16px;
+      font-size: 13px;
+      font-weight: 600;
+      backdrop-filter: blur(2px);
+    }
+    .qr-overlay.show { display: flex; }
+
+    .status-line {
+      font-size: 14px;
+      font-weight: 600;
+      min-height: 22px;
+      margin-bottom: 6px;
+    }
+    .s-pending { color: var(--muted); }
+    .s-scanned { color: var(--primary); }
+    .s-ok { color: var(--success); }
+    .s-err { color: var(--danger); }
+
+    .countdown {
+      font-size: 12px;
+      color: var(--muted);
+      min-height: 18px;
+      margin-bottom: 16px;
+    }
+
+    .acc-box {
+      background: var(--success-soft);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 16px;
+      text-align: left;
+      font-size: 13px;
+      color: var(--success);
+      display: none;
+    }
+
+    .btn {
+      padding: 10px 18px;
+      border: none;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.2s, opacity 0.2s;
+    }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); color: #ffffff; width: 100%; }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-sm { padding: 7px 14px; font-size: 12.5px; border-radius: 8px; }
+
+    .spinner {
+      width: 38px;
+      height: 38px;
+      border: 3px solid #e5e7eb;
+      border-top-color: #2563eb;
+      border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Right Column: Feature & Guide Cards */
+    .info-column {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .feature-banner {
+      padding: 20px 22px;
+    }
+    .feature-banner-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+    .feature-banner-head h2 {
+      font-size: 16px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .ipv6-tag {
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--success-soft);
+      color: var(--success);
+    }
+    .feature-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+    .feature-item {
+      background: var(--card-soft);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 13px;
+    }
+    .feature-item .f-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      margin-bottom: 4px;
+      color: var(--ink);
+    }
+    .feature-item .f-desc {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    /* Expandable Details Cards */
+    details.guide-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    details.guide-card summary {
+      list-style: none;
+      padding: 16px 20px;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      user-select: none;
+    }
+    details.guide-card summary::-webkit-details-marker { display: none; }
+    details.guide-card summary .sum-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    details.guide-card summary .chevron {
+      font-size: 12px;
+      color: var(--muted);
+      transition: transform 0.2s ease;
+    }
+    details.guide-card[open] summary .chevron {
+      transform: rotate(180deg);
+    }
+    details.guide-card[open] summary {
+      border-bottom: 1px solid var(--border);
+    }
+    .guide-body {
+      padding: 16px 22px 18px;
+      font-size: 13.5px;
+      color: var(--ink-sub);
+      line-height: 1.72;
+    }
+    .guide-body ol, .guide-body ul {
+      padding-left: 20px;
+      margin: 6px 0;
+    }
+    .guide-body li { margin-bottom: 6px; }
+    .guide-body li:last-child { margin-bottom: 0; }
+    .guide-note {
+      padding: 9px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      margin-bottom: 12px;
+    }
+    .guide-note.blue {
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-weight: 600;
+    }
+    .guide-note.amber {
+      background: var(--warn-soft);
+      color: var(--warn);
+      font-weight: 600;
+    }
+    .qa-q {
+      font-weight: 700;
+      color: var(--warn);
+      margin-bottom: 6px;
+    }
+
+    .footer {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 0 20px 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .footer-links {
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .footer-links a {
+      color: var(--muted);
+      text-decoration: none;
+    }
+    .footer-links a:hover { color: var(--primary); }
+
+    @media (max-width: 860px) {
+      .main-container {
+        grid-template-columns: 1fr;
+      }
+      .scan-card {
+        position: static;
+      }
+      .feature-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    @media (max-width: 480px) {
+      .topbar { padding: 14px 14px 6px; }
+      .main-container { padding: 10px 14px 28px; gap: 14px; }
+      .scan-card { padding: 22px 16px 20px; }
+      .brand-text p { display: none; }
+      details.guide-card summary { padding: 14px 16px; font-size: 14px; }
+      .guide-body { padding: 14px 16px 16px; font-size: 13px; }
+    }
   </style>
+  <script>
+    (function () {
+      try {
+        const saved = localStorage.getItem('yyb_theme');
+        const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        if (saved === 'dark' || (!saved && prefersDark)) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      } catch {}
+    })();
+  </script>
 </head>
 <body>
-  <div class="card">
-    <div class="title">扫码登录</div>
-    <div class="sub">用微信扫描下方二维码</div>
-    <div class="qr-wrap" id="qrWrap"><div class="spinner"></div></div>
-    <div class="status s-pending" id="status">正在获取二维码...</div>
-    <div class="countdown" id="countdown"></div>
-    <div class="acc-box" id="accBox"></div>
-    <div class="actions">
-      <button class="btn btn-primary" id="refreshBtn">重新生成</button>
-      <a class="btn btn-ghost" href="/">返回首页</a>
+  <header class="topbar">
+    <a class="brand" href="/">
+      <div class="brand-logo">JD</div>
+      <div class="brand-text">
+        <h1>京东自动续期平台</h1>
+        <p>微信应用宝扫码授权 · 自动领京豆红包 · WxPusher 实时提醒</p>
+      </div>
+    </a>
+    <div class="topbar-right">
+      <a class="nav-pill" id="myEntryBtn" href="/my" style="display:none">👤 我的账号</a>
+      <button class="nav-pill" id="themeToggleBtn" type="button" onclick="toggleTheme()">🌙 深色</button>
     </div>
-  </div>
+  </header>
+
+  <main class="main-container">
+    <!-- 左侧：核心扫码卡片 -->
+    <section class="card scan-card">
+      <div class="scan-badge">微信安全扫码授权</div>
+      <div class="scan-title">微信扫码登录</div>
+      <div class="scan-sub">扫描下方二维码完成授权，自动进入个人中心</div>
+
+      <div class="camera-tip">
+        📷 <strong>扫码提示：</strong>请用电脑或另一台设备打开本页，使用手机微信<strong>「扫一扫」摄像头</strong>对准扫描（微信安全机制不支持截图选相册或长按识别）。
+      </div>
+
+      <div class="qr-wrap" id="qrWrap">
+        <div class="spinner" id="qrSpinner"></div>
+        <img id="qrImg" alt="微信扫码登录二维码" style="display:none">
+        <div class="qr-overlay" id="qrOverlay">
+          <div id="qrOverlayText">二维码已过期</div>
+          <button class="btn btn-primary btn-sm" type="button" style="width:auto" onclick="newQr()">点击刷新二维码</button>
+        </div>
+      </div>
+
+      <div class="status-line s-pending" id="status">正在获取二维码…</div>
+      <div class="countdown" id="countdown"></div>
+      <div class="acc-box" id="accBox"></div>
+
+      <button class="btn btn-primary" id="refreshBtn" type="button">🔄 重新生成二维码</button>
+    </section>
+
+    <!-- 右侧：本站功能、操作步骤、注意事项与常见问题 -->
+    <section class="info-column">
+      <!-- 栏目 1：本站功能 -->
+      <div class="card feature-banner">
+        <div class="feature-banner-head">
+          <h2>🎁 本站核心功能</h2>
+          <span class="ipv6-tag">✓ 已支持 IPv4 / IPv6 访问</span>
+        </div>
+        <div class="feature-grid">
+          <div class="feature-item">
+            <div class="f-title">🫘 自动领京豆与红包</div>
+            <div class="f-desc">每日自动执行京东签到领京豆、红包、东东农场、价保等日常福利任务。</div>
+          </div>
+          <div class="feature-item">
+            <div class="f-title">🔄 智能按需自动续期</div>
+            <div class="f-desc">自动保存登录态，仅在 Cookie 失效时按需无感续期，避免频繁重登互踢。</div>
+          </div>
+          <div class="feature-item">
+            <div class="f-title">🔔 WxPusher 实时提醒</div>
+            <div class="f-desc">支持绑定手机/电脑 WxPusher 客户端，遇到京东二验或授权过期第一时间推送。</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 栏目 2：微信扫码登录说明（默认展开） -->
+      <details class="guide-card" open>
+        <summary>
+          <span class="sum-left" style="color:var(--primary)">📖 微信扫码登录说明（使用步骤）</span>
+          <span class="chevron">▼</span>
+        </summary>
+        <div class="guide-body">
+          <div class="guide-note blue">
+            提示：下方各栏目均可点击标题折叠或展开；首次接入请按以下 6 步操作，全程约需 30 秒。
+          </div>
+          <ol>
+            <li>使用手机微信<strong>「扫一扫」摄像头</strong>扫描页面二维码，并在手机上点击确认完成应用宝授权；</li>
+            <li>扫码成功后，系统将自动保存您的应用宝登录状态，并跳转至<strong>「我的账号中心」</strong>；</li>
+            <li>在个人中心点击 <strong>「📱 验证并获取京东CK」</strong> 按钮，大概率一次成功并出现绿色的「复制京东CK」按钮；</li>
+            <li><strong>关键一步：</strong>在个人中心下方扫描二维码绑定 <strong>「WxPusher 实时消息提醒」</strong>，后续自动续期万一触发京东登录验证或需重新扫码，您的手机会收到实时通知；</li>
+            <li>验证成功后您已自动加入代挂与按需续期，可直接关闭页面（也可按需点击复制 CK 备用）；</li>
+            <li>最迟第二天即可在手机京东 App 中查看京豆、红包、农场等资产变化数据。</li>
+          </ol>
+        </div>
+      </details>
+
+      <!-- 栏目 3：微信扫码注意事项（默认展开） -->
+      <details class="guide-card" open>
+        <summary>
+          <span class="sum-left" style="color:var(--warn)">⚠️ 微信扫码与授权注意事项</span>
+          <span class="chevron">▼</span>
+        </summary>
+        <div class="guide-body">
+          <ul>
+            <li><strong>必须使用摄像头直扫：</strong>微信官方对登录类二维码启用了防钓鱼场景限制，<strong>无法通过保存截图去相册选图识别，也无法在微信内长按图片识别</strong>，请在电脑、平板或另一部手机屏幕上打开本页进行扫描。</li>
+            <li><strong>微信与京东需已关联：</strong>请确保您扫码的微信号已绑定对应的京东账号（即微信「京东购物」小程序与手机京东 App 登录的是同一手机号账号）。</li>
+            <li><strong>更换微信或解除授权：</strong>本通道依赖微信应用宝授权，若您更换了微信号、修改了安全设置或微信侧授权自然到期，收到提醒后回到本页重新扫码即可。</li>
+            <li><strong>免责声明：</strong>自动化任务受平台接口及风控规则变化影响，本站仅尽力维护服务稳定，不承诺固定收益。</li>
+          </ul>
+        </div>
+      </details>
+
+      <!-- 栏目 4：常见问题排障 -->
+      <details class="guide-card">
+        <summary>
+          <span class="sum-left">❓ 常见问题排查（验证失败 / 两天后京豆没变化？）</span>
+          <span class="chevron">▼</span>
+        </summary>
+        <div class="guide-body">
+          <div class="qa-q">Q：扫码后提示验证未获取到有效 CK？或者显示成功但过了两天京豆、农场数据没有变化？</div>
+          <p style="margin-bottom:8px">
+            <strong>A：推荐优先处理方式：</strong>打开手机微信 <strong>「京东购物」小程序</strong> → 右下角点<strong>「我的」</strong> → 右上角点<strong>「设置」</strong> → 页面拉到底点击<strong>「退出当前账号」</strong> → 重新登录小程序后，返回本页重新扫码并点击验证。
+          </p>
+          <p style="margin-bottom:6px">若重试后仍存在问题，通常属于以下原因之一：</p>
+          <ul>
+            <li>微信端从未登录过「京东购物」小程序，或微信与京东 App 绑定的不是同一个手机号；</li>
+            <li>京东账号存在待处理的安全二验（请点击页面或 WxPusher 推送的二验链接完成认证，或在手机京东 App 中重新登录一次后重试）；</li>
+            <li>京东账号未绑定手机号 / 微信号，或当前处于京东阶段性风控冷却期（建议间隔 1 小时后再试）。</li>
+          </ul>
+        </div>
+      </details>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div>京东自动续期服务 · 安全自托管面板</div>
+    <div class="footer-links">
+      <a href="/my">我的账号中心</a>
+      <a href="https://wxpusher.zjiecode.com/download/" target="_blank" rel="noopener noreferrer">下载 WxPusher 客户端</a>
+      <a href="/admin">管理后台</a>
+    </div>
+  </footer>
+
   <script>
-    const $=id=>document.getElementById(id);
-    const QR_TTL=110;
-    let sid=null,pollTimer=null,cdTimer=null,secsLeft=0;
-    async function api(method,url){
-      const r=await fetch(url,{method});
-      const t=await r.text();let d;try{d=t?JSON.parse(t):null}catch{d=t}
-      const isEnv=d&&typeof d==='object'&&!Array.isArray(d)&&'code' in d&&'msg' in d&&'data' in d;
-      if(!r.ok||(isEnv&&d.code!==0)){throw{status:r.status,data:isEnv?d.data:d,message:isEnv?d.msg:'HTTP '+r.status}}
-      return isEnv?d.data:d
+    const $ = id => document.getElementById(id);
+    const QR_TTL_SEC = 115;
+
+    let currentSid = null;
+    let qrGenSeq = 0;
+    let qrExpiresAtMs = 0;
+    let cdTimer = null;
+    let pollAbort = null;
+    let isConfirming = false;
+
+    function updateThemeBtn() {
+      const btn = $('themeToggleBtn');
+      if (!btn) return;
+      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      btn.textContent = isDark ? '☀️ 浅色' : '🌙 深色';
     }
-    function setStatus(t,c){const s=$('status');s.textContent=t;s.className='status '+c}
-    function stopTimers(){if(pollTimer)clearInterval(pollTimer);if(cdTimer)clearInterval(cdTimer);pollTimer=cdTimer=null}
-    function startCountdown(){
-      secsLeft=QR_TTL;$('countdown').textContent=`二维码 ${secsLeft}s 后自动刷新`;
-      cdTimer=setInterval(()=>{secsLeft--;$('countdown').textContent=secsLeft>0?`二维码 ${secsLeft}s 后自动刷新`:'二维码已过期，正在刷新...';if(secsLeft<=0){stopTimers();newQr()}},1000)
+
+    function toggleTheme() {
+      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      if (isDark) {
+        document.documentElement.removeAttribute('data-theme');
+        try { localStorage.setItem('yyb_theme', 'light'); } catch {}
+      } else {
+        document.documentElement.setAttribute('data-theme', 'dark');
+        try { localStorage.setItem('yyb_theme', 'dark'); } catch {}
+      }
+      updateThemeBtn();
     }
-    async function newQr(){
-      stopTimers();$('accBox').style.display='none';
-      $('qrWrap').innerHTML='<div class="spinner"></div>';
-      setStatus('正在获取二维码...','s-pending');$('countdown').textContent='';
-      try{
-        const r=await api('POST','/qr');sid=r.session_id;
-        $('qrWrap').innerHTML=`<img src="${r.image_url}?t=${Date.now()}" alt="二维码">`;
-        setStatus('等待扫码...','s-pending');startCountdown();
-        pollTimer=setInterval(poll,1500)
-      }catch(e){setStatus('获取二维码失败: '+(e.message||''),'s-err')}
+
+    function escapeHTML(v) {
+      return String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
-    async function poll(){
-      if(!sid)return;let st;
-      try{st=await api('GET',`/qr/${sid}/poll`)}catch{return}
-      if(st.status==='pending')setStatus('等待扫码...','s-pending');
-      else if(st.status==='scanned')setStatus('已扫码，请在手机上确认','s-scanned');
-      else if(st.status==='authorized'||st.status==='confirmed'){stopTimers();await confirm()}
-      else if(st.status==='expired'||st.status==='unknown'){stopTimers();setStatus('二维码已失效，正在重新生成...','s-err');newQr()}
-      else if(st.status==='cancelled'){stopTimers();setStatus('已取消，请重新生成二维码','s-err');$('countdown').textContent=''}
+
+    async function api(method, url, signal) {
+      const opts = { method };
+      if (signal) opts.signal = signal;
+      const r = await fetch(url, opts);
+      const t = await r.text();
+      let d;
+      try { d = t ? JSON.parse(t) : null; } catch { d = t; }
+      const isEnv = d && typeof d === 'object' && !Array.isArray(d) && 'code' in d && 'msg' in d && 'data' in d;
+      if (!r.ok || (isEnv && d.code !== 0)) {
+        const err = new Error(isEnv ? d.msg : ('HTTP ' + r.status));
+        err.status = r.status;
+        err.data = isEnv ? d.data : d;
+        throw err;
+      }
+      return isEnv ? d.data : d;
     }
-    async function confirm(){
-      const confirmSid=sid;sid=null;  // 立即清空 sid，阻止残留 poll 请求
-      $('countdown').textContent='';setStatus('授权成功，正在入库...','s-ok');
-      try{
-        const resp=await api('POST',`/qr/${confirmSid}/confirm`);
-        const acc=resp.account||resp;
-        const redirect=resp.redirect||'/my';
-        setStatus('✓ 登录成功','s-ok');
-        const name=resp.account?(resp.account.nickname||resp.account.openid||'账号'):(acc.nickname||acc.openid||'账号');
-        $('accBox').style.display='block';
-        $('accBox').innerHTML=`<div>账号：<b>${name}</b></div><div>状态：${acc.status||'alive'}</div>`;
-        $('qrWrap').innerHTML='<div style="font-size:48px;color:#52c41a">✓</div>';
-        // Redirect to /my after 2 seconds
-        setTimeout(()=>{location.href=redirect},2000)
-      }catch(e){setStatus('入库失败: '+(e.message||''),'s-err')}
+
+    function setStatus(text, cls) {
+      const s = $('status');
+      if (!s) return;
+      s.textContent = text;
+      s.className = 'status-line ' + cls;
     }
-    $('refreshBtn').addEventListener('click',newQr);
+
+    function stopActiveSession() {
+      currentSid = null;
+      qrExpiresAtMs = 0;
+      if (cdTimer) {
+        clearInterval(cdTimer);
+        cdTimer = null;
+      }
+      if (pollAbort) {
+        try { pollAbort.abort(); } catch {}
+        pollAbort = null;
+      }
+    }
+
+    function showOverlay(msg) {
+      const ov = $('qrOverlay');
+      const txt = $('qrOverlayText');
+      if (txt) txt.textContent = msg || '二维码已过期';
+      if (ov) ov.classList.add('show');
+    }
+
+    function hideOverlay() {
+      const ov = $('qrOverlay');
+      if (ov) ov.classList.remove('show');
+    }
+
+    function startCountdown(gen) {
+      qrExpiresAtMs = Date.now() + QR_TTL_SEC * 1000;
+      const updateTick = () => {
+        if (gen !== qrGenSeq || isConfirming) return;
+        const left = Math.max(0, Math.ceil((qrExpiresAtMs - Date.now()) / 1000));
+        if (left > 0) {
+          $('countdown').textContent = `二维码将在 ${left}s 后自动刷新`;
+        } else {
+          $('countdown').textContent = '二维码已到期，正在自动刷新…';
+          stopActiveSession();
+          newQr();
+        }
+      };
+      updateTick();
+      cdTimer = setInterval(updateTick, 1000);
+    }
+
+    function sleep(ms, signal) {
+      return new Promise(resolve => {
+        const id = setTimeout(resolve, ms);
+        if (signal) {
+          signal.addEventListener('abort', () => {
+            clearTimeout(id);
+            resolve();
+          }, { once: true });
+        }
+      });
+    }
+
+    async function newQr(autoReason) {
+      if (isConfirming) return;
+      qrGenSeq++;
+      const myGen = qrGenSeq;
+      stopActiveSession();
+      hideOverlay();
+
+      $('accBox').style.display = 'none';
+      $('qrImg').style.display = 'none';
+      $('qrSpinner').style.display = 'block';
+      $('refreshBtn').disabled = true;
+      setStatus(autoReason || '正在获取安全二维码…', 's-pending');
+      $('countdown').textContent = '';
+
+      try {
+        const r = await api('POST', '/qr');
+        if (myGen !== qrGenSeq) return;
+        currentSid = r.session_id;
+        const img = $('qrImg');
+        img.onload = () => {
+          if (myGen !== qrGenSeq) return;
+          $('qrSpinner').style.display = 'none';
+          img.style.display = 'block';
+        };
+        img.onerror = () => {
+          if (myGen !== qrGenSeq) return;
+          $('qrSpinner').style.display = 'none';
+          showOverlay('二维码图片加载失败');
+        };
+        img.src = `${r.image_url}?t=${Date.now()}`;
+
+        setStatus('请使用手机微信摄像头扫描二维码', 's-pending');
+        startCountdown(myGen);
+        pollAbort = new AbortController();
+        runPollLoop(myGen, currentSid, pollAbort.signal);
+      } catch (e) {
+        if (myGen !== qrGenSeq) return;
+        $('qrSpinner').style.display = 'none';
+        showOverlay('获取二维码失败');
+        setStatus('获取二维码失败：' + (e.message || '请点击下方按钮重试'), 's-err');
+      } finally {
+        if (myGen === qrGenSeq) {
+          $('refreshBtn').disabled = false;
+        }
+      }
+    }
+
+    // 单通道顺序长轮询：彻底消除旧版 1.5s setInterval 并发堆积导致的锁阻塞与 qr session not found
+    async function runPollLoop(gen, sid, signal) {
+      while (gen === qrGenSeq && currentSid === sid && !signal.aborted && !isConfirming) {
+        if (qrExpiresAtMs > 0 && Date.now() >= qrExpiresAtMs) {
+          stopActiveSession();
+          newQr();
+          return;
+        }
+        try {
+          const st = await api('GET', `/qr/${sid}/poll`, signal);
+          if (gen !== qrGenSeq || signal.aborted || isConfirming) return;
+
+          if (st.status === 'pending') {
+            setStatus('请使用手机微信摄像头扫描二维码', 's-pending');
+          } else if (st.status === 'scanned') {
+            setStatus('📱 已扫码，请在手机微信上点击「允许/登录」', 's-scanned');
+          } else if (st.status === 'authorized' || st.status === 'confirmed') {
+            await confirmLogin(gen, sid);
+            return;
+          } else if (st.status === 'expired') {
+            stopActiveSession();
+            newQr('二维码已过期，正在自动更新…');
+            return;
+          } else if (st.status === 'cancelled') {
+            stopActiveSession();
+            showOverlay('您已取消授权');
+            setStatus('已取消扫码授权，点击按钮可重新生成', 's-err');
+            $('countdown').textContent = '';
+            return;
+          }
+        } catch (e) {
+          if (signal.aborted || gen !== qrGenSeq) return;
+          if (e && e.status === 404) {
+            stopActiveSession();
+            newQr('二维码会话已刷新，请扫描最新二维码…');
+            return;
+          }
+          // 网络抖动或长轮询自然超时，短暂等待后继续下一轮
+          await sleep(1200, signal);
+          continue;
+        }
+        await sleep(500, signal);
+      }
+    }
+
+    async function confirmLogin(gen, sid) {
+      if (isConfirming) return;
+      isConfirming = true;
+      stopActiveSession();
+      $('countdown').textContent = '';
+      setStatus('✓ 授权成功，正在同步账号并进入个人中心…', 's-ok');
+
+      let lastErr = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const resp = await api('POST', `/qr/${sid}/confirm`);
+          const acc = resp.account || resp;
+          const redirect = resp.redirect || '/my';
+          const name = acc.nickname || acc.openid || '微信用户';
+          setStatus('✓ 登录成功，正在跳转…', 's-ok');
+          $('qrImg').style.display = 'none';
+          $('qrSpinner').style.display = 'none';
+          const accBox = $('accBox');
+          accBox.style.display = 'block';
+          accBox.innerHTML = `<div><strong>欢迎您，${escapeHTML(name)}！</strong></div><div style="font-size:12px;margin-top:2px">即将自动打开个人账号中心完成京东验证…</div>`;
+          setTimeout(() => { location.href = redirect; }, 1000);
+          return;
+        } catch (e) {
+          lastErr = e;
+          if (e && e.status === 404) break;
+          await sleep(800);
+        }
+      }
+
+      isConfirming = false;
+      if (lastErr && lastErr.status === 404) {
+        newQr('之前的二维码已过期，已自动为您生成新二维码');
+        return;
+      }
+      showOverlay('登录入库失败');
+      setStatus('入库失败：' + ((lastErr && lastErr.message) || '请重新扫码'), 's-err');
+    }
+
+    // 检查当前浏览器是否已有登录会话，若有则在右上角展示快捷入口
+    async function checkExistingSession() {
+      try {
+        const d = await api('GET', '/api/my/status');
+        if (d && (d.account || d.is_admin)) {
+          const btn = $('myEntryBtn');
+          if (btn) {
+            btn.style.display = 'inline-flex';
+            btn.classList.add('my-logged');
+            if (d.account && d.account.nickname) {
+              btn.textContent = '👤 ' + d.account.nickname;
+            }
+            if (d.is_admin && !d.account) {
+              btn.href = '/admin';
+              btn.textContent = '⚙️ 管理后台';
+            }
+          }
+        }
+      } catch {}
+    }
+
+    // 从后台切回页面时，若二维码已过期则立即无感换新，防止扫到过期码报 qr session not found
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && !isConfirming && currentSid && qrExpiresAtMs > 0) {
+        if (Date.now() + 5000 >= qrExpiresAtMs) {
+          newQr('二维码已自动更新，请扫描最新二维码…');
+        }
+      }
+    });
+
+    $('refreshBtn').addEventListener('click', () => newQr());
+    updateThemeBtn();
+    checkExistingSession();
     newQr();
   </script>
 </body>
