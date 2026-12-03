@@ -37,21 +37,39 @@ var (
 )
 
 type Session struct {
-	ID            string
-	WXUUID        string
-	QRCodeURL     string
-	CreatedAt     time.Time
-	HTTPClient    *http.Client
-	Jar           http.CookieJar
-	AuthorizeCode string
-	Credentials   *protocol.LoginBufferCredentials
-	LoginBuffer   string
-	Status        string
-	Error         string
-	mu            sync.Mutex
+	ID                 string
+	WXUUID             string
+	QRCodeURL          string
+	CreatedAt          time.Time
+	HTTPClient         *http.Client
+	Jar                http.CookieJar
+	AuthorizeCode      string
+	Credentials        *protocol.LoginBufferCredentials
+	LoginBuffer        string
+	ConfirmedAccountID int64
+	Status             string
+	Error              string
+	mu                 sync.Mutex
+	pollMu             sync.Mutex
+	confirmMu          sync.Mutex
 }
 
 func (s *Session) Age() time.Duration { return time.Since(s.CreatedAt) }
+
+func (s *Session) LockConfirm()   { s.confirmMu.Lock() }
+func (s *Session) UnlockConfirm() { s.confirmMu.Unlock() }
+
+func (s *Session) GetConfirmedAccountID() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ConfirmedAccountID
+}
+
+func (s *Session) SetConfirmedAccountID(id int64) {
+	s.mu.Lock()
+	s.ConfirmedAccountID = id
+	s.mu.Unlock()
+}
 
 type ImageResult struct {
 	Session    *Session
@@ -145,34 +163,56 @@ func (c *Client) FetchQRCodeImage(ctx context.Context, sess *Session) ([]byte, e
 }
 
 func (c *Client) PollQRCode(ctx context.Context, sess *Session) (PollResult, error) {
+	// Serialize upstream long-polls per QR session while keeping sess.mu free so
+	// fast status reads or concurrent state checks never block for 28s, and do not
+	// destroy the QR session on transient upstream hiccups.
+	sess.pollMu.Lock()
+	defer sess.pollMu.Unlock()
+
 	sess.mu.Lock()
-	defer sess.mu.Unlock()
 	if sess.LoginBuffer != "" {
+		sess.mu.Unlock()
 		return PollResult{Status: "confirmed"}, nil
 	}
 	if sess.AuthorizeCode != "" {
 		code := 405
-		return PollResult{Status: "authorized", ErrCode: &code, Code: sess.AuthorizeCode}, nil
+		authCode := sess.AuthorizeCode
+		sess.mu.Unlock()
+		return PollResult{Status: "authorized", ErrCode: &code, Code: authCode}, nil
 	}
+	wxUUID := sess.WXUUID
+	hc := sess.HTTPClient
+	sess.mu.Unlock()
+
 	u := longPollBase + "?" + url.Values{
-		"uuid": {sess.WXUUID},
+		"uuid": {wxUUID},
 		"_":    {strconv.FormatInt(time.Now().UnixMilli(), 10)},
 	}.Encode()
-	reqCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	reqCtx, cancel := context.WithTimeout(ctx, 28*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, u, nil)
 	if err != nil {
 		return PollResult{}, err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0")
-	resp, err := sess.HTTPClient.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return PollResult{}, err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	text := string(body)
 	errcode, code := parsePoll(text)
+
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	if sess.LoginBuffer != "" {
+		return PollResult{Status: "confirmed"}, nil
+	}
+	if sess.AuthorizeCode != "" {
+		c405 := 405
+		return PollResult{Status: "authorized", ErrCode: &c405, Code: sess.AuthorizeCode}, nil
+	}
 	switch {
 	case errcode != nil && *errcode == 408:
 		sess.Status = "pending"
@@ -191,12 +231,12 @@ func (c *Client) PollQRCode(ctx context.Context, sess *Session) (PollResult, err
 		sess.Status = "authorized"
 		return PollResult{Status: "authorized", ErrCode: errcode, Code: code}, nil
 	default:
-		sess.Status = "unknown"
 		if len(text) > 200 {
 			text = text[:200]
 		}
-		sess.Error = text
-		return PollResult{Status: "unknown", ErrCode: errcode, Code: code, Message: text}, nil
+		// Transient upstream non-errcode response: return an error so the caller
+		// retries polling instead of marking the QR session terminal and deleting it.
+		return PollResult{}, fmt.Errorf("unexpected WeChat QR poll response (HTTP %d)", resp.StatusCode)
 	}
 }
 
