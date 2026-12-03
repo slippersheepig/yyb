@@ -17,47 +17,53 @@ const fallbackIndexHTML = `<!doctype html><html lang="zh-CN"><meta charset="utf-
 </body></html>`
 
 const fallbackScanHTML = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>扫码添加账号</title>
-<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:oklch(0.974 0.004 250);color:oklch(0.19 0.025 252);font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif">
-<main style="width:min(420px,calc(100vw - 32px));background:oklch(1 0 0);border:1px solid oklch(0.885 0.012 250);border-radius:8px;padding:24px;text-align:center">
-<h1 style="margin:0 0 8px;font-size:22px">扫码添加账号</h1>
-<p id="s" style="margin:0 0 18px;color:oklch(0.43 0.025 252)">正在生成二维码</p>
-<div id="qr" style="width:240px;height:240px;margin:0 auto 18px;display:grid;place-items:center;border:1px solid oklch(0.885 0.012 250);border-radius:8px;background:oklch(0.986 0.004 250)">请稍候</div>
+<title>京东自动续期平台 — 微信扫码登录</title>
+<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#f3f6fb;color:#111827;font-family:system-ui,-apple-system,'Microsoft YaHei',sans-serif">
+<main style="width:min(420px,calc(100vw - 32px));background:#fff;border:1px solid #e5e9f2;border-radius:14px;padding:24px;text-align:center">
+<h1 style="margin:0 0 8px;font-size:21px">微信扫码登录</h1>
+<p style="margin:0 0 12px;font-size:12px;color:#d97706">请使用电脑或另一台设备展示本页，用手机微信摄像头直接扫描</p>
+<p id="s" style="margin:0 0 16px;color:#6b7280;font-size:14px">正在生成二维码…</p>
+<div id="qr" style="width:228px;height:228px;margin:0 auto 18px;display:grid;place-items:center;border:1px solid #e2e8f0;border-radius:10px;background:#fff">请稍候</div>
 <p style="display:flex;gap:10px;justify-content:center;margin:0">
-<button onclick="newQR()" style="border:0;border-radius:8px;padding:10px 12px;background:oklch(0.54 0.205 3);color:oklch(1 0 0)">重新生成</button>
-<a href="/" style="border:1px solid oklch(0.885 0.012 250);border-radius:8px;padding:9px 12px;color:inherit;text-decoration:none">返回首页</a>
+<button onclick="newQR()" style="border:0;border-radius:8px;padding:10px 14px;background:#2563eb;color:#fff;cursor:pointer;font-weight:600">重新生成</button>
+<a href="/my" style="border:1px solid #e2e8f0;border-radius:8px;padding:9px 14px;color:inherit;text-decoration:none">我的账号</a>
 </p>
 </main>
 <script>
-let sid,timer;
+let sid,seq=0,abortCtrl=null;
 async function api(url,options){
  const resp=await fetch(url,options);
  const text=await resp.text();
  let data=null;
  try{data=text?JSON.parse(text):null}catch(e){data=text}
  const isEnvelope=data&&typeof data==='object'&&!Array.isArray(data)&&Object.prototype.hasOwnProperty.call(data,'code')&&Object.prototype.hasOwnProperty.call(data,'msg')&&Object.prototype.hasOwnProperty.call(data,'data');
- if(!resp.ok||(isEnvelope&&data.code!==0)){throw new Error(isEnvelope?data.msg:'HTTP '+resp.status)}
+ if(!resp.ok||(isEnvelope&&data.code!==0)){const err=new Error(isEnvelope?data.msg:'HTTP '+resp.status);err.status=resp.status;throw err}
  return isEnvelope?data.data:data;
 }
 async function newQR(){
- clearInterval(timer);
+ seq++;const g=seq;
+ if(abortCtrl){try{abortCtrl.abort()}catch(e){}}
+ abortCtrl=new AbortController();
  document.getElementById('qr').textContent='请稍候';
- document.getElementById('s').textContent='正在生成二维码';
+ document.getElementById('s').textContent='正在生成二维码…';
  const r=await api('/qr',{method:'POST'});
+ if(g!==seq)return;
  sid=r.session_id;
- document.getElementById('qr').innerHTML='<img alt="二维码" style="width:240px;height:240px" src="'+r.image_url+'">';
- document.getElementById('s').textContent='等待扫码';
- timer=setInterval(poll,1500);
-}
-async function poll(){
- const r=await api('/qr/'+sid+'/poll');
- document.getElementById('s').textContent=r.status;
- if(r.status==='authorized'){
-  clearInterval(timer);
-  const a=await api('/qr/'+sid+'/confirm',{method:'POST'});
-  document.getElementById('s').textContent='添加成功: '+(a.nickname||a.openid);
+ document.getElementById('qr').innerHTML='<img alt="二维码" style="width:212px;height:212px" src="'+r.image_url+'">';
+ document.getElementById('s').textContent='等待微信摄像头扫码…';
+ while(g===seq&&!abortCtrl.signal.aborted){
+  try{
+   const p=await api('/qr/'+sid+'/poll',{signal:abortCtrl.signal});
+   if(p.status==='scanned')document.getElementById('s').textContent='已扫码，请在手机确认';
+   if(p.status==='authorized'||p.status==='confirmed'){
+    const a=await api('/qr/'+sid+'/confirm',{method:'POST'});
+    location.href=a.redirect||'/my';return;
+   }
+   if(p.status==='expired'){newQR();return}
+   if(p.status==='cancelled'){document.getElementById('s').textContent='已取消';return}
+  }catch(e){if(abortCtrl.signal.aborted)return;if(e.status===404){newQR();return}}
+  await new Promise(r=>setTimeout(r,800));
  }
- if(['expired','cancelled','unknown'].includes(r.status)){clearInterval(timer)}
 }
 newQR();
 </script></body></html>`
