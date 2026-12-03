@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -114,5 +115,19 @@ func TestHandlerServesGinRoutesAndSwaggerDocs(t *testing.T) {
 	handler.ServeHTTP(oldPath, httptest.NewRequest(http.MethodPost, "/accounts/getCode", nil))
 	if oldPath.Code != http.StatusNotFound {
 		t.Fatalf("POST old account feature route status = %d", oldPath.Code)
+	}
+
+	// Root "/" now serves the public scan homepage directly without redirecting users to /login.
+	home := httptest.NewRecorder()
+	handler.ServeHTTP(home, httptest.NewRequest(http.MethodGet, "/", nil))
+	if home.Code != http.StatusOK || !strings.Contains(home.Body.String(), "微信扫码登录") {
+		t.Fatalf("GET / expected 200 scan homepage, got status=%d body=%s", home.Code, home.Body.String())
+	}
+
+	// Unauthenticated GET /admin redirects to /login cleanly.
+	adminGet := httptest.NewRecorder()
+	handler.ServeHTTP(adminGet, httptest.NewRequest(http.MethodGet, "/admin", nil))
+	if adminGet.Code != http.StatusFound || adminGet.Header().Get("Location") != "/login" {
+		t.Fatalf("GET /admin expected 302 -> /login, got status=%d loc=%q", adminGet.Code, adminGet.Header().Get("Location"))
 	}
 }
