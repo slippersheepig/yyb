@@ -93,6 +93,11 @@ func (a *App) RequireAdminAuth() gin.HandlerFunc {
 			c.Next()
 			return
 		}
+		if c.Request.Method == http.MethodGet && c.Request.URL.Path == "/admin" {
+			c.Redirect(http.StatusFound, "/login")
+			c.Abort()
+			return
+		}
 		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": 401, "msg": "unauthorized", "data": nil})
 	}
 }
