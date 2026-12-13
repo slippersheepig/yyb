@@ -586,6 +586,9 @@ func (a *App) handleQR(w http.ResponseWriter, r *http.Request) {
 		}
 		result, err := a.qr.PollQRCode(r.Context(), sess)
 		if err != nil {
+			if writeCallbackError(w, err) {
+				return
+			}
 			log.Printf("[qr] PollQRCode failed: %v", err)
 			writeError(w, http.StatusFailedDependency, err.Error())
 			return
@@ -621,7 +624,9 @@ func (a *App) handleQR(w http.ResponseWriter, r *http.Request) {
 		}
 		result, err := a.qr.GetLoginBuffer(r.Context(), sess)
 		if err != nil {
-			writeError(w, http.StatusConflict, "buffer not ready: "+err.Error())
+			if !writeCallbackError(w, err) {
+				writeError(w, http.StatusConflict, "buffer not ready: "+err.Error())
+			}
 			return
 		}
 		var userInfo map[string]any
@@ -1502,6 +1507,26 @@ func writeRawJSON(w http.ResponseWriter, status int, v any) {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(v)
+}
+
+// writeCallbackError 将应用宝 OAuth 回调失败映射为不可重试的 422，
+// 避免前端章同一个已消费的一次性 code 反复重试。
+func writeCallbackError(w http.ResponseWriter, err error) bool {
+	var callback *qr.AppstoreCallbackError
+	if !errors.As(err, &callback) {
+		return false
+	}
+	writeRawJSON(w, http.StatusUnprocessableEntity, apiEnvelope{
+		Code: http.StatusUnprocessableEntity,
+		Msg:  callback.Error(),
+		Data: map[string]any{
+			"stage":                "appstore_oauth_callback",
+			"retryable":            false,
+			"upstream_http_status": callback.Status,
+			"redirected":           callback.Redirected,
+		},
+	})
+	return true
 }
 
 func writeError(w http.ResponseWriter, status int, detail string) {
