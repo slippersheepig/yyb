@@ -1014,6 +1014,9 @@
         } catch (e) {
           lastErr = e;
           if (e && e.status === 404) break;
+          // OAuth code 是一次性的：回调阶段已判定失败时不再重试，
+          // 否则第二次请求必然报“未下发 Cookie”，掩盖真实原因。
+          if (e && (e.status === 422 || (e.data && e.data.retryable === false))) break;
           await sleep(800);
         }
       }
