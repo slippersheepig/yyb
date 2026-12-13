@@ -3,169 +3,767 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>YYB 管理后台</title>
+  <title>管理控制台 — 京东自动续期平台</title>
   <style>
-    *,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
-    :root{--bg:#f0f2f5;--card:#fff;--ink:#1a1a2e;--muted:#909399;--line:#e8e8e8;--primary:#1a1a2e;--primary-h:#2d2d44;--danger:#ff4d4f;--danger-bg:#fff2f0;--success:#52c41a;--success-bg:#f6ffed;--warning:#faad14;--warning-bg:#fffbe6;--radius:10px}
-    body{background:var(--bg);font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink);min-height:100vh}
-    .topbar{height:60px;background:var(--card);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 24px;position:sticky;top:0;z-index:10}
-    .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px}
-    .brand .mark{width:32px;height:32px;border-radius:8px;background:var(--primary);color:#fff;display:flex;align-items:center;justify-content:center;font-size:16px}
-    .nav{display:flex;gap:16px;align-items:center}
-    .nav a{color:var(--muted);text-decoration:none;font-size:14px;transition:color .2s}
-    .nav a:hover{color:var(--ink)}
-    .btn{padding:8px 16px;border:none;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:6px;transition:all .2s}
-    .btn-primary{background:var(--primary);color:#fff}.btn-primary:hover{background:var(--primary-h)}
-    .btn-outline{background:transparent;border:1px solid var(--line);color:var(--ink)}.btn-outline:hover{border-color:var(--primary)}
-    .btn-danger{background:var(--danger-bg);color:var(--danger);border:1px solid #ffccc7}.btn-danger:hover{background:#ffe7e6}
-    .btn-sm{padding:5px 10px;font-size:13px}
-    .container{max-width:1200px;margin:0 auto;padding:24px}
-    .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;margin-bottom:24px}
-    .stat-card{background:var(--card);border-radius:var(--radius);padding:20px;border:1px solid var(--line)}
-    .stat-card .label{font-size:13px;color:var(--muted);margin-bottom:6px}
-    .stat-card .value{font-size:28px;font-weight:700}
-    .panel{background:var(--card);border-radius:var(--radius);border:1px solid var(--line);overflow:hidden;margin-bottom:24px}
-    .panel-head{padding:16px 20px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}
-    .panel-head h3{font-size:15px;font-weight:700}
-    .panel-body{padding:0}
-    table{width:100%;border-collapse:collapse}
-    th{text-align:left;padding:10px 16px;font-size:13px;color:var(--muted);font-weight:600;border-bottom:1px solid var(--line);background:#fafafa}
-    td{padding:10px 16px;font-size:14px;border-bottom:1px solid var(--line)}
-    tr:last-child td{border-bottom:none}
-    tr:hover td{background:#fafafa}
-    .avatar-sm{width:32px;height:32px;border-radius:50%;vertical-align:middle;margin-right:8px;object-fit:cover;background:#f0f0f0}
-    .badge{display:inline-flex;align-items:center;gap:5px;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600}
-    .badge-alive{background:var(--success-bg);color:var(--success)}
-    .badge-expired{background:var(--danger-bg);color:var(--danger)}
-    .badge-unknown{background:#f5f5f5;color:#8c8c8c}
-    .empty{text-align:center;padding:48px 20px;color:var(--muted)}
-    .modal-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.3);z-index:100;align-items:center;justify-content:center}
-    .modal-overlay.show{display:flex}
-    .modal{background:#fff;border-radius:14px;padding:28px;width:90%;max-width:400px;box-shadow:0 8px 32px rgba(0,0,0,.12)}
-    .modal h3{font-size:17px;margin-bottom:16px}
-    .modal p{font-size:14px;color:var(--muted);margin-bottom:20px}
-    .modal-actions{display:flex;gap:12px;justify-content:flex-end}
-    .actions-cell{display:flex;gap:6px}
-    .loading{text-align:center;padding:40px;color:var(--muted)}
-    .table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
-    @media(max-width:768px){.container{padding:16px}.topbar{padding:0 16px}.stats{grid-template-columns:1fr 1fr}table{font-size:13px}th,td{padding:8px 10px}}
-    @media(max-width:480px){.stats{grid-template-columns:1fr 1fr}.container{padding:12px}.topbar{padding:0 12px}.brand{font-size:15px}.nav{gap:10px}.nav a{font-size:13px}th,td{padding:6px 8px;white-space:nowrap}.actions-cell{white-space:nowrap}}
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+    :root {
+      --bg: #f3f6fb;
+      --bg-accent: radial-gradient(circle at 12% 10%, rgba(37, 99, 235, 0.07), transparent 40%),
+                   radial-gradient(circle at 88% 8%, rgba(79, 70, 229, 0.06), transparent 40%);
+      --card: #ffffff;
+      --card-soft: #f8fafc;
+      --row-hover: #f8fafc;
+      --border: #e5e9f2;
+      --ink: #111827;
+      --ink-sub: #374151;
+      --muted: #6b7280;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --primary-soft: rgba(37, 99, 235, 0.1);
+      --success: #059669;
+      --success-soft: rgba(16, 185, 129, 0.12);
+      --warn: #d97706;
+      --warn-soft: rgba(245, 158, 11, 0.13);
+      --danger: #dc2626;
+      --danger-soft: rgba(239, 68, 68, 0.12);
+      --shadow: 0 6px 24px rgba(15, 23, 42, 0.05);
+    }
+
+    html[data-theme="dark"] {
+      --bg: #0f172a;
+      --bg-accent: radial-gradient(circle at 12% 10%, rgba(59, 130, 246, 0.14), transparent 40%),
+                   radial-gradient(circle at 88% 8%, rgba(99, 102, 241, 0.12), transparent 40%);
+      --card: #1e293b;
+      --card-soft: #162032;
+      --row-hover: rgba(255, 255, 255, 0.03);
+      --border: #334155;
+      --ink: #f1f5f9;
+      --ink-sub: #cbd5e1;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --primary-soft: rgba(59, 130, 246, 0.18);
+      --success: #10b981;
+      --success-soft: rgba(16, 185, 129, 0.18);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.18);
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.16);
+      --shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
+    }
+
+    body {
+      min-height: 100vh;
+      background-color: var(--bg);
+      background-image: var(--bg-accent);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      transition: background-color 0.25s ease, color 0.25s ease;
+    }
+
+    .topbar {
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .topbar-inner {
+      max-width: 1240px;
+      margin: 0 auto;
+      height: 62px;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16.5px;
+      color: var(--ink);
+      text-decoration: none;
+    }
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      font-weight: 800;
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+    }
+    .nav {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .nav-pill {
+      padding: 6px 13px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card-soft);
+      color: var(--ink-sub);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: border-color 0.2s, color 0.2s;
+    }
+    .nav-pill:hover {
+      border-color: var(--primary);
+      color: var(--primary);
+    }
+
+    .container {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 24px 24px 42px;
+    }
+
+    /* Stat Cards */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .stat-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px 20px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .stat-card .s-label {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .stat-card .s-val {
+      font-size: 28px;
+      font-weight: 800;
+      line-height: 1.15;
+    }
+
+    /* Main Panel */
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    .panel-toolbar {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .toolbar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      flex: 1;
+      min-width: 240px;
+    }
+    .filter-group {
+      display: inline-flex;
+      background: var(--card-soft);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 3px;
+      gap: 2px;
+    }
+    .filter-tab {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .filter-tab.active {
+      background: var(--primary);
+      color: #ffffff;
+    }
+    .search-input {
+      padding: 7px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--card-soft);
+      color: var(--ink);
+      font-size: 13px;
+      outline: none;
+      width: 220px;
+      max-width: 100%;
+    }
+    .search-input:focus { border-color: var(--primary); }
+
+    .toolbar-right {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .btn {
+      padding: 8px 15px;
+      border: none;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: opacity 0.2s, background 0.2s;
+    }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); color: #ffffff; }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-outline { background: var(--card-soft); border: 1px solid var(--border); color: var(--ink-sub); }
+    .btn-outline:hover { border-color: var(--primary); color: var(--primary); }
+    .btn-danger { background: var(--danger-soft); color: var(--danger); border: 1px solid rgba(239, 68, 68, 0.28); }
+    .btn-danger:hover { opacity: 0.88; }
+    .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
+
+    .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    table { width: 100%; border-collapse: collapse; }
+    th {
+      text-align: left;
+      padding: 12px 16px;
+      font-size: 12.5px;
+      color: var(--muted);
+      font-weight: 600;
+      border-bottom: 1px solid var(--border);
+      background: var(--card-soft);
+      white-space: nowrap;
+    }
+    td {
+      padding: 12px 16px;
+      font-size: 13.5px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: var(--row-hover); }
+
+    .user-cell {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .avatar-box {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: var(--primary-soft);
+      color: var(--primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 14px;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .avatar-box img { width: 100%; height: 100%; object-fit: cover; }
+    .user-name { font-weight: 600; color: var(--ink); }
+    .user-id { font-size: 11.5px; color: var(--muted); }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .badge-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .badge-alive { background: var(--success-soft); color: var(--success); }
+    .badge-expired { background: var(--danger-soft); color: var(--danger); }
+    .badge-warn { background: var(--warn-soft); color: var(--warn); }
+    .badge-blue { background: var(--primary-soft); color: var(--primary); }
+    .badge-muted { background: var(--card-soft); color: var(--muted); border: 1px solid var(--border); }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--ink-sub);
+    }
+    .copy-mini {
+      margin-left: 6px;
+      padding: 2px 7px;
+      font-size: 11px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--card-soft);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .copy-mini:hover { color: var(--primary); border-color: var(--primary); }
+
+    .empty-state, .loading-state {
+      text-align: center;
+      padding: 52px 20px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    /* Delete Confirmation Modal */
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      backdrop-filter: blur(2px);
+      z-index: 100;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-overlay.show { display: flex; }
+    .modal {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 26px;
+      width: 100%;
+      max-width: 400px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.25);
+    }
+    .modal h3 { font-size: 17px; margin-bottom: 10px; color: var(--ink); }
+    .modal p { font-size: 13.5px; color: var(--muted); line-height: 1.6; margin-bottom: 22px; }
+    .modal-actions { display: flex; gap: 10px; justify-content: flex-end; }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-100px);
+      background: #059669;
+      color: #ffffff;
+      padding: 10px 22px;
+      border-radius: 10px;
+      font-size: 13.5px;
+      font-weight: 600;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+      z-index: 9999;
+      transition: transform 0.28s ease, opacity 0.28s ease;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
+    .toast.error { background: #dc2626; }
+
+    @media (max-width: 768px) {
+      .container { padding: 16px 14px 32px; }
+      .topbar-inner { padding: 0 14px; }
+      .stats-grid { grid-template-columns: repeat(2, 1fr); }
+      .search-input { width: 100%; }
+    }
   </style>
+  <script>
+    (function () {
+      try {
+        const saved = localStorage.getItem('yyb_theme');
+        const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        if (saved === 'dark' || (!saved && prefersDark)) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      } catch {}
+    })();
+  </script>
 </head>
 <body>
-  <div class="topbar">
-    <div class="brand"><div class="mark">Y</div>YYB 管理后台</div>
-    <div class="nav">
-      <a href="/scan">扫码添加</a>
-      <a href="/docs/index.html">API 文档</a>
-      <a href="/logout">退出</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/admin">
+        <div class="brand-mark">JD</div>
+        <span>京东自动续期 · 管理控制台</span>
+      </a>
+      <nav class="nav">
+        <a class="nav-pill" href="/">🏠 扫码首页</a>
+        <a class="nav-pill" href="/docs/index.html">📖 API 文档</a>
+        <button class="nav-pill" id="themeBtn" type="button" onclick="toggleTheme()">🌙 深色</button>
+        <button class="nav-pill" type="button" onclick="doAdminLogout()">退出登录</button>
+      </nav>
     </div>
-  </div>
-  <div class="container">
-    <div class="stats" id="stats">
-      <div class="stat-card"><div class="label">账号总数</div><div class="value" id="totalCount">-</div></div>
-      <div class="stat-card"><div class="label">可用</div><div class="value" id="aliveCount" style="color:var(--success)">-</div></div>
-      <div class="stat-card"><div class="label">需重扫</div><div class="value" id="expiredCount" style="color:var(--danger)">-</div></div>
-      <div class="stat-card"><div class="label">未知</div><div class="value" id="unknownCount" style="color:var(--muted)">-</div></div>
-    </div>
-    <div class="panel">
-      <div class="panel-head">
-        <h3>账号列表</h3>
-        <div style="display:flex;gap:8px">
-          <button class="btn btn-outline btn-sm" id="refreshBtn">刷新存活</button>
-          <a class="btn btn-primary btn-sm" href="/scan">添加账号</a>
+  </header>
+
+  <main class="container">
+    <section class="stats-grid">
+      <div class="stat-card">
+        <span class="s-label">授权账号总数</span>
+        <span class="s-val" id="totalCount">-</span>
+      </div>
+      <div class="stat-card">
+        <span class="s-label">授权正常</span>
+        <span class="s-val" id="aliveCount" style="color:var(--success)">-</span>
+      </div>
+      <div class="stat-card">
+        <span class="s-label">已过期 · 需重扫</span>
+        <span class="s-val" id="expiredCount" style="color:var(--danger)">-</span>
+      </div>
+      <div class="stat-card">
+        <span class="s-label">已绑 WxPusher 推送</span>
+        <span class="s-val" id="wxpCount" style="color:var(--primary)">-</span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-toolbar">
+        <div class="toolbar-left">
+          <div class="filter-group" id="filterGroup">
+            <button class="filter-tab active" data-filter="all" type="button">全部</button>
+            <button class="filter-tab" data-filter="alive" type="button">正常</button>
+            <button class="filter-tab" data-filter="expired" type="button">需重扫</button>
+            <button class="filter-tab" data-filter="wxp" type="button">已绑推送</button>
+          </div>
+          <input class="search-input" id="searchInput" type="search" placeholder="搜索昵称 / OpenID / UIN…">
+        </div>
+        <div class="toolbar-right">
+          <button class="btn btn-outline" id="refreshBtn" type="button">🔄 批量刷新存活</button>
+          <a class="btn btn-primary" href="/">➕ 扫码添加账号</a>
         </div>
       </div>
-      <div class="panel-body">
-        <div class="loading" id="tableLoading">加载中...</div>
-        <div class="table-wrap">
+
+      <div class="loading-state" id="tableLoading">正在加载账号列表…</div>
+      <div class="table-wrap">
         <table id="accountsTable" style="display:none">
-          <thead><tr><th>昵称</th><th>UIN</th><th>状态</th><th>WxPusher 提醒</th><th>OpenID</th><th>操作</th></tr></thead>
+          <thead>
+            <tr>
+              <th>微信账号</th>
+              <th>授权状态</th>
+              <th>WxPusher 提醒</th>
+              <th>UIN</th>
+              <th>OpenID</th>
+              <th>最近更新</th>
+              <th>操作</th>
+            </tr>
+          </thead>
           <tbody id="tbody"></tbody>
         </table>
-        </div>
-        <div class="empty" id="emptyState" style="display:none">暂无账号，点击"添加账号"开始扫码</div>
       </div>
-    </div>
-  </div>
+      <div class="empty-state" id="emptyState" style="display:none">暂无符合条件的账号记录</div>
+    </section>
+  </main>
+
   <div class="modal-overlay" id="delModal">
     <div class="modal">
-      <h3>删除账号</h3>
-      <p>确定要删除 <strong id="delName"></strong> 吗？此操作不可撤销。</p>
+      <h3>确认删除账号</h3>
+      <p>确定要永久删除账号 <strong id="delName" style="color:var(--ink)"></strong> 吗？对应的会话缓存与推送绑定也将一并移除，此操作不可撤销。</p>
       <div class="modal-actions">
-        <button class="btn btn-outline" id="delCancel">取消</button>
-        <button class="btn btn-danger" id="delConfirm">确认删除</button>
+        <button class="btn btn-outline" id="delCancel" type="button">取消</button>
+        <button class="btn btn-danger" id="delConfirm" type="button">确认删除</button>
       </div>
     </div>
   </div>
+
+  <div class="toast" id="toast"></div>
+
   <script>
-    let accounts=[];
-    const $=id=>document.getElementById(id);
-    async function loadAccounts(){
-      $('tableLoading').style.display='block';
-      $('accountsTable').style.display='none';
-      $('emptyState').style.display='none';
-      try{
-        const r=await fetch('/api/admin/accounts');
-        const d=await r.json();
-        if(d.code!==0){$('tableLoading').textContent='加载失败: '+d.msg;return}
-        accounts=d.data||[];
+    let accounts = [];
+    let currentFilter = 'all';
+    let searchKeyword = '';
+    let delRef = null;
+
+    const $ = id => document.getElementById(id);
+
+    function escapeHTML(v) {
+      return String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function updateThemeBtn() {
+      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      $('themeBtn').textContent = isDark ? '☀️ 浅色' : '🌙 深色';
+    }
+
+    function toggleTheme() {
+      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      if (isDark) {
+        document.documentElement.removeAttribute('data-theme');
+        try { localStorage.setItem('yyb_theme', 'light'); } catch {}
+      } else {
+        document.documentElement.setAttribute('data-theme', 'dark');
+        try { localStorage.setItem('yyb_theme', 'dark'); } catch {}
+      }
+      updateThemeBtn();
+    }
+
+    function showToast(msg, isErr) {
+      const t = $('toast');
+      t.textContent = msg;
+      t.className = 'toast show' + (isErr ? ' error' : '');
+      setTimeout(() => { t.className = 'toast' + (isErr ? ' error' : ''); }, 2300);
+    }
+
+    function formatTime(ts) {
+      if (!ts || ts <= 0) return '—';
+      const d = new Date(ts * 1000);
+      const p = n => String(n).padStart(2, '0');
+      return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    }
+
+    async function copyOpenID(val) {
+      if (!val) return;
+      try {
+        await navigator.clipboard.writeText(val);
+        showToast('✅ OpenID 已复制到剪贴板');
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = val;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); showToast('✅ OpenID 已复制到剪贴板'); } catch {}
+        document.body.removeChild(ta);
+      }
+    }
+
+    async function doAdminLogout() {
+      try {
+        const r = await fetch('/logout', { method: 'POST' });
+        const d = await r.json();
+        location.href = (d && d.data && d.data.redirect) || '/login';
+      } catch {
+        location.href = '/login';
+      }
+    }
+
+    async function loadAccounts() {
+      $('tableLoading').style.display = 'block';
+      $('accountsTable').style.display = 'none';
+      $('emptyState').style.display = 'none';
+      try {
+        const r = await fetch('/api/admin/accounts');
+        if (r.status === 401) {
+          location.href = '/login';
+          return;
+        }
+        const d = await r.json();
+        if (d.code !== 0) {
+          $('tableLoading').textContent = '加载失败：' + (d.msg || '未知错误');
+          return;
+        }
+        accounts = d.data || [];
+        updateStats();
         renderAccounts();
-      }catch(e){$('tableLoading').textContent='网络错误'}
+      } catch {
+        $('tableLoading').textContent = '网络连接错误，请刷新重试';
+      }
     }
-    function renderAccounts(){
-      $('tableLoading').style.display='none';
-      if(!accounts.length){$('emptyState').style.display='block';updateStats();return}
-      $('accountsTable').style.display='table';
-      const tb=$('tbody');
-      tb.innerHTML=accounts.map(a=>{
-        const nick=a.nickname||'(未命名)';
-        const st=a.status||'unknown';
-        const cls=st==='alive'?'badge-alive':st==='expired'?'badge-expired':'badge-unknown';
-        const stText=st==='alive'?'✅ 可用':st==='expired'?'⚠️ 需重扫':'❓ '+st;
-        const wxpBadge=a.wxpusher_bound?`<span class="badge badge-alive" title="${a.wxpusher_uid||''}">🔔 已绑定</span>`:`<span class="badge badge-unknown">未绑定</span>`;
+
+    function updateStats() {
+      const total = accounts.length;
+      const alive = accounts.filter(a => (a.status || '') === 'alive').length;
+      const expired = accounts.filter(a => (a.status || '') === 'expired').length;
+      const wxp = accounts.filter(a => Boolean(a.wxpusher_bound)).length;
+      $('totalCount').textContent = total;
+      $('aliveCount').textContent = alive;
+      $('expiredCount').textContent = expired;
+      $('wxpCount').textContent = wxp;
+    }
+
+    function filteredAccounts() {
+      const kw = searchKeyword.trim().toLowerCase();
+      return accounts.filter(a => {
+        const st = a.status || 'unknown';
+        if (currentFilter === 'alive' && st !== 'alive') return false;
+        if (currentFilter === 'expired' && st !== 'expired') return false;
+        if (currentFilter === 'wxp' && !a.wxpusher_bound) return false;
+        if (!kw) return true;
+        const nick = String(a.nickname || a.alias || '').toLowerCase();
+        const oid = String(a.openid || '').toLowerCase();
+        const uin = String(a.uin || '').toLowerCase();
+        return nick.includes(kw) || oid.includes(kw) || uin.includes(kw);
+      });
+    }
+
+    function renderAccounts() {
+      $('tableLoading').style.display = 'none';
+      const list = filteredAccounts();
+      if (!list.length) {
+        $('accountsTable').style.display = 'none';
+        $('emptyState').style.display = 'block';
+        $('emptyState').textContent = accounts.length
+          ? '没有找到匹配的账号，请调整筛选条件'
+          : '暂无授权账号，点击右上角「扫码添加账号」开始绑定';
+        return;
+      }
+
+      $('emptyState').style.display = 'none';
+      $('accountsTable').style.display = 'table';
+      const nowSec = Math.floor(Date.now() / 1000);
+
+      $('tbody').innerHTML = list.map((a, idx) => {
+        const nick = a.nickname || a.alias || '(未命名)';
+        const initial = nick.trim() ? nick.trim().slice(0, 1) : '微';
+        const st = a.status || 'unknown';
+        const stBadge = st === 'alive'
+          ? '<span class="badge badge-alive"><span class="badge-dot"></span>授权正常</span>'
+          : st === 'expired'
+          ? '<span class="badge badge-expired"><span class="badge-dot"></span>需重扫</span>'
+          : `<span class="badge badge-muted">${escapeHTML(st)}</span>`;
+
+        const hasActiveRisk = a.jd_risk_url && (!a.jd_risk_expire_at || a.jd_risk_expire_at > nowSec);
+        const riskTag = hasActiveRisk
+          ? '<div style="margin-top:4px"><span class="badge badge-warn">⚠️ 待过京东二验</span></div>'
+          : '';
+
+        const wxpCell = a.wxpusher_bound
+          ? `<span class="badge badge-blue">🔔 已绑定</span><div class="mono" style="font-size:11px;margin-top:3px;color:var(--muted)">${escapeHTML(a.wxpusher_uid || '')}</div>`
+          : `<span class="badge badge-muted">未绑定</span>`;
+
+        const timeVal = formatTime(a.last_checked_at || a.updated_at || a.created_at);
+
         return `<tr>
-          <td><img class="avatar-sm" src="/accounts/avatar?ref=${encodeURIComponent(a.openid)}" alt="" onerror="this.style.display='none'">${nick}</td>
-          <td>${a.uin||'-'}</td>
-          <td><span class="badge ${cls}">${stText}</span></td>
-          <td>${wxpBadge}</td>
-          <td style="font-size:11px;color:var(--muted)">${a.openid}</td>
-          <td class="actions-cell"><button class="btn btn-danger btn-sm" onclick="askDelete('${a.openid}')">删除</button></td>
-        </tr>`}).join('');
-      updateStats();
+          <td>
+            <div class="user-cell">
+              <div class="avatar-box">
+                <img src="/accounts/avatar?ref=${encodeURIComponent(a.openid)}" alt="" onerror="this.style.display='none';this.parentElement.textContent='${escapeHTML(initial)}'">
+              </div>
+              <div>
+                <div class="user-name">${escapeHTML(nick)}</div>
+                <div class="user-id">ID #${escapeHTML(a.id)}</div>
+              </div>
+            </div>
+          </td>
+          <td>${stBadge}${riskTag}</td>
+          <td>${wxpCell}</td>
+          <td class="mono">${escapeHTML(a.uin || '—')}</td>
+          <td>
+            <span class="mono">${escapeHTML(a.openid)}</span>
+            <button class="copy-mini" type="button" data-copy-idx="${idx}">复制</button>
+          </td>
+          <td style="font-size:12.5px;color:var(--muted);white-space:nowrap">${timeVal}</td>
+          <td>
+            <button class="btn btn-danger btn-sm" type="button" data-del-idx="${idx}">删除</button>
+          </td>
+        </tr>`;
+      }).join('');
+
+      // Bind copy & delete handlers safely without inline string injection issues
+      $('tbody').querySelectorAll('[data-copy-idx]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const item = list[Number(btn.getAttribute('data-copy-idx'))];
+          if (item) copyOpenID(item.openid);
+        });
+      });
+      $('tbody').querySelectorAll('[data-del-idx]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const item = list[Number(btn.getAttribute('data-del-idx'))];
+          if (item) askDelete(item);
+        });
+      });
     }
-    function updateStats(){
-      const total=accounts.length;
-      const alive=accounts.filter(a=>(a.status||'')==='alive').length;
-      const expired=accounts.filter(a=>(a.status||'')==='expired').length;
-      const unknown=total-alive-expired;
-      $('totalCount').textContent=total;
-      $('aliveCount').textContent=alive;
-      $('expiredCount').textContent=expired;
-      $('unknownCount').textContent=unknown;
-    }
-    let delRef=null;
-    function askDelete(ref){
-      const a=accounts.find(x=>x.openid===ref);
-      if(!a)return;
-      delRef=ref;
-      $('delName').textContent=a.nickname||a.openid;
+
+    function askDelete(item) {
+      delRef = item.openid;
+      $('delName').textContent = item.nickname || item.openid;
       $('delModal').classList.add('show');
     }
-    $('delCancel').addEventListener('click',()=>{$('delModal').classList.remove('show');delRef=null});
-    $('delConfirm').addEventListener('click',async()=>{
-      if(!delRef)return;
-      try{
-        const r=await fetch('/api/admin/accounts/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ref:delRef})});
-        const d=await r.json();
-        if(d.code===0){$('delModal').classList.remove('show');await loadAccounts();}else{alert(d.msg||'删除失败')}
-      }catch(e){alert('网络错误')}
-      delRef=null;
+
+    $('delCancel').addEventListener('click', () => {
+      $('delModal').classList.remove('show');
+      delRef = null;
     });
-    $('refreshBtn').addEventListener('click',async()=>{
-      $('refreshBtn').textContent='刷新中...';$('refreshBtn').disabled=true;
-      try{const r=await fetch('/api/admin/accounts/refresh',{method:'POST'});const d=await r.json();if(d.code===0){await loadAccounts();}}catch(e){}finally{$('refreshBtn').textContent='刷新存活';$('refreshBtn').disabled=false}
+
+    $('delConfirm').addEventListener('click', async () => {
+      if (!delRef) return;
+      const btn = $('delConfirm');
+      btn.disabled = true;
+      btn.textContent = '删除中…';
+      try {
+        const r = await fetch('/api/admin/accounts/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ref: delRef })
+        });
+        const d = await r.json();
+        if (d.code === 0) {
+          $('delModal').classList.remove('show');
+          showToast('账号已删除');
+          await loadAccounts();
+        } else {
+          showToast(d.msg || '删除失败', true);
+        }
+      } catch {
+        showToast('网络请求失败', true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '确认删除';
+        delRef = null;
+      }
     });
+
+    $('refreshBtn').addEventListener('click', async () => {
+      const btn = $('refreshBtn');
+      btn.textContent = '⏳ 正在检测全部账号…';
+      btn.disabled = true;
+      try {
+        const r = await fetch('/api/admin/accounts/refresh', { method: 'POST' });
+        const d = await r.json();
+        if (d.code === 0) {
+          await loadAccounts();
+          showToast('✅ 存活状态刷新完成');
+        } else {
+          showToast(d.msg || '刷新失败', true);
+        }
+      } catch {
+        showToast('刷新请求失败', true);
+      } finally {
+        btn.textContent = '🔄 批量刷新存活';
+        btn.disabled = false;
+      }
+    });
+
+    $('filterGroup').querySelectorAll('.filter-tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        $('filterGroup').querySelectorAll('.filter-tab').forEach(x => x.classList.remove('active'));
+        tab.classList.add('active');
+        currentFilter = tab.getAttribute('data-filter') || 'all';
+        renderAccounts();
+      });
+    });
+
+    $('searchInput').addEventListener('input', (e) => {
+      searchKeyword = e.target.value || '';
+      renderAccounts();
+    });
+
+    updateThemeBtn();
     loadAccounts();
   </script>
 </body>
