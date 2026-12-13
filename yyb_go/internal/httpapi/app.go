@@ -399,10 +399,14 @@ func (a *App) handleScan(w http.ResponseWriter, r *http.Request) {
 func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
+		if cookie, err := r.Cookie("yyb_admin"); err == nil && a.webAuth.IsValidAdmin(cookie.Value) {
+			http.Redirect(w, r, "/admin", http.StatusFound)
+			return
+		}
 		serveFileOrText(w, r, filepath.Join(a.resources.Templates, "login.html"), fallbackLoginHTML)
 	case http.MethodPost:
 		r.ParseForm()
-		user := r.FormValue("username")
+		user := strings.TrimSpace(r.FormValue("username"))
 		pass := r.FormValue("password")
 		// 也支持 JSON body: {"username":"...","password":"..."}
 		if user == "" || pass == "" {
@@ -411,19 +415,31 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 				Password string `json:"password"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err == nil {
-				user = body.Username
-				pass = body.Password
+				if user == "" {
+					user = strings.TrimSpace(body.Username)
+				}
+				if pass == "" {
+					pass = body.Password
+				}
 			}
+		}
+		if a.cfg.WebUser == "" || a.cfg.WebPass == "" {
+			writeError(w, http.StatusServiceUnavailable, "服务端尚未配置管理员账号密码（请设置 YYB_WEB_USER 与 YYB_WEB_PASS）")
+			return
+		}
+		if user == "" || pass == "" {
+			writeError(w, http.StatusBadRequest, "请输入管理员账号和密码")
+			return
 		}
 		if a.webAuth.CheckAdminLogin(user, pass) {
 			token, expiry := a.webAuth.CreateAdminSession(24 * time.Hour)
 			http.SetCookie(w, sessionCookie(r, "yyb_admin", token, expiry))
 			writeJSON(w, http.StatusOK, gin.H{"ok": true, "redirect": "/admin"})
 		} else {
-			writeError(w, http.StatusUnauthorized, "invalid credentials")
+			writeError(w, http.StatusUnauthorized, "管理员账号或密码错误，请重新输入")
 		}
 	default:
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		writeError(w, http.StatusMethodNotAllowed, "请求方式不支持")
 	}
 }
 
