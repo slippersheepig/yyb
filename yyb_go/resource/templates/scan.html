@@ -140,7 +140,9 @@
       padding: 14px 20px 36px;
       display: grid;
       grid-template-columns: 390px 1fr;
-      gap: 22px;
+      grid-template-rows: auto 1fr;
+      column-gap: 22px;
+      row-gap: 14px;
       align-items: start;
     }
 
@@ -151,12 +153,13 @@
       box-shadow: var(--shadow);
     }
 
-    /* Left Column: QR Scan Card */
+    /* Left Top: QR Scan Card */
     .scan-card {
-      padding: 28px 24px 24px;
+      grid-column: 1;
+      grid-row: 1;
+      padding: 26px 24px 22px;
       text-align: center;
-      position: sticky;
-      top: 18px;
+      min-width: 0;
     }
     .scan-badge {
       display: inline-flex;
@@ -290,9 +293,114 @@
 
     /* Right Column: Feature & Guide Cards */
     .info-column {
+      grid-column: 2;
+      grid-row: 1 / 3;
+      min-width: 0;
       display: flex;
       flex-direction: column;
       gap: 14px;
+    }
+
+    /* Left Bottom: PC Browser AI Agent Prompt Card */
+    .agent-card {
+      grid-column: 1;
+      grid-row: 2;
+      min-width: 0;
+      padding: 18px 20px;
+    }
+    .agent-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .agent-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .agent-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn-ghost-sm {
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card-soft);
+      color: var(--ink-sub);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: border-color 0.2s, color 0.2s;
+    }
+    .btn-ghost-sm:hover {
+      border-color: var(--primary);
+      color: var(--primary);
+    }
+    .btn-copy-sm {
+      padding: 5px 11px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: var(--primary);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: background 0.2s, transform 0.1s;
+    }
+    .btn-copy-sm:hover {
+      background: var(--primary-hover);
+    }
+    .btn-copy-sm.copied {
+      background: var(--success);
+    }
+    .agent-desc {
+      font-size: 12.5px;
+      color: var(--ink-sub);
+      line-height: 1.6;
+      margin-bottom: 10px;
+      background: var(--primary-soft);
+      border: 1px solid rgba(37, 99, 235, 0.18);
+      border-radius: 10px;
+      padding: 9px 11px;
+    }
+    .agent-desc strong {
+      color: var(--primary);
+    }
+    .agent-tip {
+      display: block;
+      margin-top: 3px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .agent-pre {
+      margin: 0;
+      padding: 11px 12px;
+      border-radius: 10px;
+      background: var(--card-soft);
+      border: 1px solid var(--border);
+      color: var(--ink-sub);
+      font-family: ui-monospace, 'Cascadia Code', 'Consolas', 'Microsoft YaHei', monospace;
+      font-size: 12px;
+      line-height: 1.62;
+      max-height: 176px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      transition: max-height 0.25s ease;
+    }
+    .agent-pre.expanded {
+      max-height: 540px;
     }
 
     .feature-banner {
@@ -441,9 +549,13 @@
     @media (max-width: 860px) {
       .main-container {
         grid-template-columns: 1fr;
+        grid-template-rows: auto;
       }
-      .scan-card {
-        position: static;
+      .scan-card,
+      .info-column,
+      .agent-card {
+        grid-column: auto;
+        grid-row: auto;
       }
       .feature-grid {
         grid-template-columns: 1fr;
@@ -523,7 +635,7 @@
         <div class="feature-grid">
           <div class="feature-item">
             <div class="f-title">🫘 自动领京豆与红包</div>
-            <div class="f-desc">每日自动执行京东签到领京豆、红包、东东农场、价保等日常福利任务。</div>
+            <div class="f-desc">每日自动执行京东签到领京豆、红包等日常福利任务（黑号可能收益极低）。</div>
           </div>
           <div class="feature-item">
             <div class="f-title">🔄 智能按需自动续期</div>
@@ -552,7 +664,7 @@
             <li>在个人中心点击 <strong>「📱 验证并获取京东CK」</strong> 按钮，大概率一次成功并出现绿色的「复制京东CK」按钮；</li>
             <li><strong>关键一步：</strong>在个人中心下方扫描二维码绑定 <strong>「WxPusher 实时消息提醒」</strong>，后续自动续期万一触发京东登录验证或需重新扫码，您的手机会收到实时通知；</li>
             <li>验证成功后您已自动加入代挂与按需续期，可直接关闭页面（也可按需点击复制 CK 备用）；</li>
-            <li>最迟第二天即可在手机京东 App 中查看京豆、红包、农场等资产变化数据。</li>
+            <li>最迟第二天即可在手机京东 App 中查看京豆、红包等资产变化数据。</li>
           </ol>
         </div>
       </details>
@@ -592,6 +704,70 @@
           </ul>
         </div>
       </details>
+    </section>
+
+    <!-- 左下角（移动端自动排在底部）：京东 PC 网页端智能体任务指令 -->
+    <section class="card agent-card">
+      <div class="agent-head">
+        <div class="agent-title">🤖 京东 PC 网页端智能体任务</div>
+        <div class="agent-actions">
+          <button class="btn-ghost-sm" id="toggleAgentBtn" type="button" onclick="toggleAgentExpand()">展开全文</button>
+          <button class="btn-copy-sm" id="copyAgentBtn" type="button" onclick="copyAgentPrompt()">📋 复制内容</button>
+        </div>
+      </div>
+      <div class="agent-desc">
+        以下内容可复制发送至 <strong>MUSE</strong> 或 <strong>小豆</strong> 等内置桌面浏览器的智能体，让智能体完成京东 PC 网页端的任务。
+        <span class="agent-tip">提示：使用前请先在智能体桌面浏览器登录京东，并将第 0 条中的示例昵称改为您的京东昵称。</span>
+      </div>
+      <pre class="agent-pre" id="agentPromptText"># 京东每日签到领京豆
+
+## 任务信息
+
+- 任务名称：京东每日签到领京豆
+- 任务 ID：jd-daily-checkin
+- 执行时间：每天 09:05
+- 时区：Asia/Shanghai
+- 状态：启用中
+- 汇报方式：跑完向主聊天汇报，并记一条到跟踪项的时线
+- 执行超时：请求 1800 秒（运行时实际放宽到 86400 秒）
+- 配套文件：活动有效性记录在 workspace/goals/goal/hidden_files/jd-activity-registry.md
+
+## 任务全文
+
+京东每日福利自动化：签到领京豆、免费领豆活动、价格保护检查、自动好评未评价订单（为“京东每日签到领京豆”跟踪项服务）。目标是实际拿到免费权益和省钱，不追求完成所有任务。
+
+环境：用云端浏览器的默认 profile 操作，不要用别的 profile，也不要退出登录、不要清 Cookie，登录态要留给以后的每天复用。打开 https://www.jd.com/index.html（注意：https://www.jd.com/ 在本浏览器环境会重定向到 corporate.jd.com，所以必须用 /index.html 打开桌面零售首页）。
+
+0. 先确认登录：看顶部是否显示用户昵称 sheepgreen。如果显示“你好，请登录”或跳到登录页，说明登录已过期：立即停手，不要填任何密码、手机号或验证码，不要解拼图或滑块，不要用其他方式登录。向主聊天汇报“京东登录已过期，需要重新登录”，等用户在主聊天里重新登录后再说。
+
+1. 活动有效性记录：每次运行开始先读 ~/workspace/goals/goal/hidden_files/jd-activity-registry.md，结束时更新它。字段：活动名称、入口或网址、最近一次执行结果、最近一次成功时间、连续找不到次数、当前状态（正常 / 暂时停用 / 已过期 / 未确认）。成功完成记正常；第一次找不到记一次失败，下次仍可确认一次；连续两次找不到 → 暂时停用，之后不再主动尝试；页面明确显示活动结束或下线 → 直接记已过期；账号资格不足、验证码阻拦、临时网络错误单独记录，不要记成活动过期；不要每天重复检查暂时停用名单里的活动。
+
+2. 最高优先级规则——找不到立即放弃：如果指定的活动在对应页面找不到入口，直接判定当前不可用或已过期，不要反复刷新、反复搜索关键词、猜测 URL 或尝试大量入口；不要为了找消失的活动消耗 Token。PC 页面没有活动，但能从京东官方页面找到明确 H5 入口的，可以尝试一次；H5 页面也不存在、无法访问、显示活动结束、下线或不支持当前浏览器的，立即放弃。页面提示账号不符合资格也立即放弃。每个找不到的活动最多做一次合理的入口确认，本次不再重复尝试；找不到就跳过，不用向用户询问，也不用设法解决。
+
+3. 任务一：每日基础（优先做已验证有效的入口）。点右上角签到入口（.checkin_entry）打开京豆抽屉：以接口 pc_interact_querySignDetail 的 completionFlag 为准看签到状态，没签就点签到按钮（.sign-in-panel__action），再重新打开抽屉复核 completionFlag 为 true，记奖励和连签天数。抽屉内浏览任务一次只做一条：点任务行（.task-row）的“去完成”（.task-row__btn）；铺满全屏的风控遮罩 div.jd-main-risk-fallback 挡住点击时先在页面里移除它再真实点击；落地页加载完停留约 12 秒、轻微滚动两次后关闭标签；重新打开抽屉确认该任务 completionCnt 上涨了才做下一条。单条任务最多试 2 次，连续两条没到账就停手。搜索页面的浏览商品、搜索商品等领豆任务，以及网页签到、每日抽奖等免费活动，有明确入口就按同样“有接口或页面证据才算成功”的标准做。页面出现“前方拥堵 / 内容太火爆 / 服务器开小差”，刷新那个模块最多 3 次，刷不动就如实报不可用。
+
+4. 任务二：互动活动。逐个检查一次：天天领豆、天天赚京豆、千万京豆、关注有礼、京东互动中心活动、京东国际签到，以及其他当前可参与的免费领豆活动。只检查 PC 浏览器能操作的入口，找不到按第 2 条放弃并记录。互动中心（https://interact.jd.com/）天天领好礼页面的关注店铺任务可以做（用户 2026-12-12 明确授权）：按任务要求关注店铺换取抽奖次数或京豆，关注后把获得的抽奖次数用掉，汇报关注了几家店铺、换得几次抽奖及抽奖结果。只关注、不取关；关注之外还要消费、开通会员或付费的任务不做。
+
+5. 任务三：手机 H5 活动。允许通过 PC 浏览器访问京东官方手机 H5 活动页面，逐个检查一次：东东农场、种豆得豆、东东超市、宠汪汪、京喜工厂、疯狂的 JOY，以及其他能在 PC 浏览器正常运行的京东 H5 免费活动。这些活动不保证有 PC/H5 版本，只在实际能访问和操作时参与，不要强行寻找；打不开、已结束、不支持当前浏览器的立即放弃并记录。
+
+6. 任务四：价格保护（每天执行一次，与免费活动任务分开执行，避免漏掉）。打开官方入口 https://pcsitepp-fm.jd.com/，检查尚在价保期限内的订单和符合条件的商品，看系统计算的可退差价。只有同时满足以下条件才直接提交申请，不用再向用户确认：页面明确显示该订单符合价保申请条件，并且确实存在差价。提交后检查申请结果并确认是否成功，记录申请成功的订单、商品及返还金额。已经成功申请的订单不要重复申请；申请失败记录失败原因，不要反复提交；没有差价、已超价保期限或不符合资格的跳过。用户只授权了符合上述条件的价格保护申请，不代表授权其他任何订单操作。
+
+7. 任务五：自动好评未评价订单（每天执行一次）。方法参考 JDAIAutoComment 油猴脚本的流程（评价中心列表 → 去评价 → 发布页填评价 → 打五星 → 配图 → 发表 → 返回列表 → 下一单），配图必须按下面两步走。评价文字由本次运行直接撰写，不接外部大模型接口、不需要 API 密钥。
+   商品评价入口：新版评价中心 https://comment.m.jd.com/pc-static/center ，打开“待评价”列表；旧版 club.jd.com 待评价列表（?sort=0）备用。发布页为 https://comment.m.jd.com/pc-static/publish ，输入框 .f-textarea textarea 或 textarea.rate-comment-content-textarea，商品名 .p-name 或 .rate-comment-goods-title，五星 .star5，发表按钮 .rate-publish-submit-button 或文案为“发表/发布”的按钮。
+   配图（仅商品评价，必须分两步走）：云端浏览器里一个任务内下载的文件不能直接用于上传，文件必须在任务开始时授予才能上传——2026-12-11 试跑已验证，同任务内下载的图片上传 3 次均被拒。第一步：先开一个浏览器任务打开评价中心，拿到待评价订单和商品 sku，对每个需要配图的商品调用 club.jd.com 的晒单图接口按 sku 取图（https://club.jd.com/discussion/getProductPageImageCommentList.action?productId={sku}&amp;isShadowSku=0&amp;page=1&amp;pageSize=10），随机选 2 张下载到本地（转成 JPEG，最长边不超过 1920、单张小于 4M），记下每单对应的下载文件路径。第二步：再开一个浏览器任务，把第一步下载的图片文件授予该任务（创建任务时传入 files），然后逐单打开发布页：打五星，写 60–100 字评价，通过发布页的图片上传控件上传授予的对应图片文件，等上传完成（最多等约 12 秒）再发表。只用同一 sku 的晒单图。取不到图（该 sku 没有晒单图）就直接发表纯文字评价；上传失败则重试上传，最多再试 2 次（共 3 次），重试时可换另外 2 张图（需重新下载并授予新任务）；3 次都失败就跳过该单、今天不评价，记下失败原因，不要发纯文字评价，也不要无限重试。外卖评价不配图。
+   外卖评价入口：外卖评价页 https://comment.m.jd.com/pc-static/deliveryrate ，从评价中心或外卖订单的待评价入口进入；找不到入口就跳过并记录。流程：商家满意值点 5 星（[aria-label="满意值：5星"]，点后口味/包装随之满星），骑手选“满意”（[aria-label="满意"]），等菜品列表渲染后按店名（[class*="shopName"]）和菜品（[class*="skuName"]）写评价，输入框是 contenteditable 富文本，点发布按钮发表，确认成功后再做下一单。外卖不配图。
+   只做首评，不做追评。只评价同时满足以下条件的订单：已签收/已送达、无售后纠纷或退换货、处于待评价状态、在评价有效期内。
+   一次只做一单：商品评价在发布页打五星，写 60–100 字评价，配图后点“发表/发布”，确认发表成功（成功页显示，或该单离开待评价列表）后再做下一单。商品评价和外卖评价合计每次运行最多评价 10 单，多的留到下一次每天运行。
+   评价内容：根据商品名称（或店名和菜品）推断类型，只写该类商品/菜品应有的具体属性；只写能从“已签收/已送达、与下单一致”得出的内容，不编造没用过、没吃过就不知道的使用体验和口味细节（比如用了多久、耐不耐用、效果如何、好不好吃）；不拿“物流快/客服好/包装严实”这类万能话当正文；从商品名看不出是什么的跳过该单。
+   连续两次发表失败就停手；遇到验证码、短信验证、人机验证暂停对应任务，不尝试绕过；评价中心打不开或列表为空就跳过并记录。把已评价的订单号记入活动记录 ~/workspace/goals/goal/hidden_files/jd-activity-registry.md 的“自动好评”一节，避免重复评价。
+
+8. 操作限制：只参与免费活动。不购买商品、不付款、不开通会员、不参与需要消费的任务、不使用京东白条或其他金融服务、不邀请通讯录好友、不向其他人发送推广链接、不安装手机 App、不模拟手机 App、不进行任何未经授权的退款、取消订单操作，不进行任何其他不可逆操作（符合第 6 条条件的价格保护申请、第 7 条用户明确授权的自动好评、以及第 4 条用户明确授权的关注店铺任务除外）。遇到验证码、短信验证、人机验证或其他人工安全验证时暂停对应任务，不尝试绕过。
+
+9. 效率要求：优先做耗时短、奖励明确的任务；每个活动只检查一次；不要重复领取已领取的奖励，不要重复打开已完成的页面；没有实际奖励的任务不必参与；页面没有明确显示任务完成就不要虚报成功；不要为完成任务做无意义的浏览；优先用已验证有效的入口；不要为找新活动做大范围探索。
+
+10. 汇报：跑完向主聊天简要汇报：(1) 成功完成的任务；(2) 实际获得的京豆及其他奖励；(3) 成功提交的价格保护申请及预计或实际返还金额；(4) 找不到、已过期或账号不符合资格的活动；(5) 因验证码或其他限制无法完成的任务；(6) 本次新增进入暂时停用名单的活动；(7) 自动好评结果单独列一行（即使待评价为 0 单也要写，不能省略或一笔带过）：写清本次查到待评价几单（商品几单、外卖几单）、实际评价了几单、还剩待评价几单；评了单的再列评价了哪些商品订单和外卖订单、每条评价写了什么（简述）、配了几张图、失败的原因；因登录过期等原因根本没查评价中心的，写明“自动好评：未执行（原因）”，不要写成 0 单。没有奖励变化的项目不必详细说明（自动好评那一行除外，见第 (7) 项）。最后统计当天实际获得的京豆总数，以及成功申请的价格保护金额。没有接口或页面证据就不要写成功。并把结果记一条到跟踪项的时间线里。
+
+每天只跑这一次，不要自己重试或补跑；跑失败了就如实汇报，等用户决定。不要退出登录、不要清 Cookie。</pre>
     </section>
   </main>
 
@@ -880,6 +1056,52 @@
         }
       }
     });
+
+    let copyAgentTimer = null;
+
+    function toggleAgentExpand() {
+      const pre = $('agentPromptText');
+      const btn = $('toggleAgentBtn');
+      if (!pre || !btn) return;
+      const expanded = pre.classList.toggle('expanded');
+      btn.textContent = expanded ? '收起内容' : '展开全文';
+    }
+
+    async function copyAgentPrompt() {
+      const pre = $('agentPromptText');
+      const btn = $('copyAgentBtn');
+      if (!pre || !btn) return;
+      const text = pre.textContent || '';
+      let ok = false;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText(text);
+          ok = true;
+        } catch {}
+      }
+      if (!ok) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        try { ok = document.execCommand('copy'); } catch {}
+        document.body.removeChild(ta);
+      }
+      if (ok) {
+        btn.classList.add('copied');
+        btn.textContent = '✅ 已复制全文';
+        if (copyAgentTimer) clearTimeout(copyAgentTimer);
+        copyAgentTimer = setTimeout(() => {
+          btn.classList.remove('copied');
+          btn.textContent = '📋 复制内容';
+        }, 2200);
+      } else {
+        alert('自动复制失败，请手动长按或全选下方文本框复制');
+      }
+    }
 
     $('refreshBtn').addEventListener('click', () => newQr());
     updateThemeBtn();
