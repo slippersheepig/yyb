@@ -482,6 +482,11 @@
           : '<span class="tag-pill tag-ok">自动保活开启</span>';
       }
 
+      const ch = detail.scan_channel || acc.scan_channel || 'appstore';
+      const channelBadge = ch === 'pcmgr'
+        ? '<span class="tag-pill tag-ok">🛡️ 腾讯电脑管家</span>'
+        : '<span class="tag-pill tag-muted">📱 腾讯应用宝</span>';
+
       let pushStatusBadge = detail.wxpusher_bound
         ? `<span class="tag-pill tag-ok">已绑定 (${escapeHTML(detail.wxpusher_uid_masked || acc.wxpusher_uid || '')})</span>`
         : `<span class="tag-pill tag-warn">未绑定提醒</span>`;
@@ -534,6 +539,10 @@
               <div class="info-row">
                 <span class="label">微信授权状态</span>
                 <span class="value">${statusBadge(acc.status)}</span>
+              </div>
+              <div class="info-row">
+                <span class="label">授权登录通道</span>
+                <span class="value">${channelBadge}</span>
               </div>
               <div class="info-row">
                 <span class="label">消息推送绑定</span>
