@@ -646,6 +646,7 @@
           ? `<span class="badge badge-blue">🔔 已绑定</span><div class="mono" style="font-size:11px;margin-top:3px;color:var(--muted)">${escapeHTML(a.wxpusher_uid || '')}</div>`
           : `<span class="badge badge-muted">未绑定</span>`;
 
+        const chLabel = (a.scan_channel === 'pcmgr') ? '🛡️ 电脑管家' : '📱 应用宝';
         const timeVal = formatTime(a.last_checked_at || a.updated_at || a.created_at);
 
         return `<tr>
@@ -656,7 +657,7 @@
               </div>
               <div>
                 <div class="user-name">${escapeHTML(nick)}</div>
-                <div class="user-id">ID #${escapeHTML(a.id)}</div>
+                <div class="user-id">ID #${escapeHTML(a.id)} · ${chLabel}</div>
               </div>
             </div>
           </td>
