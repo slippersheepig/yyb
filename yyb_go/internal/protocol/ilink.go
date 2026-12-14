@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"yyb_go/internal/pcmgr"
 )
 
 const (
@@ -588,9 +590,17 @@ func parseRawResponse(codeOrJSON, resp []byte) map[string]any {
 	return protobufToMap(resp)
 }
 
-func buildPhoneRequest(uin int64, appID string) []byte {
+func buildPhoneRequest(uin int64, appID string, hostAppID []byte) []byte {
 	sessDevice := stableSessDevice(uin)
 	aid := []byte(appID)
+	if string(hostAppID) == pcmgr.HostAppID {
+		raw, _ := json.Marshal(map[string]string{"appid": appID})
+		body := make([]byte, 0, 140+len(raw))
+		body = append(body, pbLen(1, sessionInfo(uint32(uin), unifiedPCWindows, sessDevice))...)
+		body = append(body, pbLen(2, aid)...)
+		body = append(body, pbLen(3, raw)...)
+		return buildJSAPIPlaintext(uin, appID, phoneURL, 1141, body, hostAppID, sessDevice)
+	}
 	body := make([]byte, 0, 140)
 	body = append(body, pbLen(1, sessionInfo(uint32(uin), unifiedPCWindows, sessDevice))...)
 	body = append(body, pbLen(2, aid)...)
@@ -598,10 +608,10 @@ func buildPhoneRequest(uin int64, appID string) []byte {
 	body = append(body, pbLen(5, nil)...)
 	body = append(body, pbLen(6, nil)...)
 	body = append(body, pbVar(7, 1)...)
-	return buildJSAPIPlaintext(uin, appID, phoneURL, phoneCmdID, body, nil, sessDevice)
+	return buildJSAPIPlaintext(uin, appID, phoneURL, phoneCmdID, body, hostAppID, sessDevice)
 }
 
-func buildOperateRequest(uin int64, appID string, payload map[string]any) ([]byte, error) {
+func buildOperateRequest(uin int64, appID string, payload map[string]any, hostAppID []byte) ([]byte, error) {
 	payload = extractOperatePayload(payload)
 	sessDevice := stableSessDevice(uin)
 	aid := []byte(appID)
@@ -614,9 +624,13 @@ func buildOperateRequest(uin int64, appID string, payload map[string]any) ([]byt
 	body = append(body, pbLen(2, aid)...)
 	body = append(body, pbLen(3, f3)...)
 	body = append(body, pbLen(4, nil)...)
-	body = append(body, pbVar(5, 0)...)
+	versionType := uint64(0)
+	if string(hostAppID) == pcmgr.HostAppID {
+		versionType = 1
+	}
+	body = append(body, pbVar(5, versionType)...)
 	body = append(body, pbVar(6, 0)...)
-	return buildJSAPIPlaintext(uin, appID, operateURL, operateCmdID, body, nil, sessDevice), nil
+	return buildJSAPIPlaintext(uin, appID, operateURL, operateCmdID, body, hostAppID, sessDevice), nil
 }
 
 func extractOperatePayload(raw map[string]any) map[string]any {
