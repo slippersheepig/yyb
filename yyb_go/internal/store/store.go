@@ -140,6 +140,7 @@ type AccountPublic struct {
 	ID             int64   `json:"id"`
 	OpenID         string  `json:"openid"`
 	UIN            *int64  `json:"uin"`
+	ScanChannel    string  `json:"scan_channel,omitempty"`
 	Alias          *string `json:"alias"`
 	Nickname       *string `json:"nickname"`
 	Avatar         *string `json:"avatar"`
@@ -400,7 +401,141 @@ func (db *DB) ResolveAccount(ctx context.Context, ref string) (*WechatAccount, e
 		}
 		return db.GetAccount(ctx, n)
 	}
-	return db.GetAccountByOpenID(ctx, ref)
+	acc, err := db.GetAccountByOpenID(ctx, ref)
+	if err == nil || !errors.Is(err, sql.ErrNoRows) {
+		return acc, err
+	}
+	// Fallback: if an existing YYB account was upgraded in-place via PCMgr (keeping its
+	// original YYB OpenID), allow resolving by "pcmgr:<account_id>" as well.
+	if strings.HasPrefix(strings.ToLower(ref), "pcmgr:") {
+		wantID := strings.TrimSpace(ref[len("pcmgr:"):])
+		if wantID != "" {
+			if list, listErr := db.ListAccounts(ctx); listErr == nil {
+				for _, item := range list {
+					if pcmgrAccountIDString(item.Credentials) == wantID {
+						return item, nil
+					}
+				}
+			}
+		}
+	}
+	return nil, sql.ErrNoRows
+}
+
+// FindAccountByUnionID searches existing accounts for a matching WeChat UnionID
+// across user_info and PCMgr credential metadata.
+func (db *DB) FindAccountByUnionID(ctx context.Context, unionID string) (*WechatAccount, error) {
+	unionID = strings.TrimSpace(unionID)
+	if unionID == "" {
+		return nil, sql.ErrNoRows
+	}
+	list, err := db.ListAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range list {
+		if extractAccountUnionID(item) == unionID {
+			return item, nil
+		}
+	}
+	return nil, sql.ErrNoRows
+}
+
+// UpdateAccountInPlace updates an existing account row's credentials, login_buffer,
+// profile, status, and UIN without altering its primary ID or OpenID (preserving
+// downstream QingLong ref mappings and WxPusher bindings across scan channels).
+func (db *DB) UpdateAccountInPlace(ctx context.Context, id int64, loginBuffer string, nickname, avatar *string, userInfo map[string]any, credentials map[string]any, status *string, uin *int64) (*WechatAccount, error) {
+	existing, err := db.GetAccount(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	finalNick := nickname
+	if finalNick == nil || *finalNick == "" {
+		finalNick = existing.Nickname
+	}
+	finalAlias := existing.Alias
+	if finalAlias == nil || *finalAlias == "" {
+		finalAlias = finalNick
+	}
+	finalAvatar := avatar
+	if finalAvatar == nil || *finalAvatar == "" {
+		finalAvatar = existing.Avatar
+	}
+	finalUIN := existing.UIN
+	if uin != nil && *uin > 0 {
+		finalUIN = uin
+	}
+	userJSON, err := marshalNullable(userInfo)
+	if err != nil {
+		return nil, err
+	}
+	credJSON, err := marshalNullable(credentials)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().Unix()
+	_, err = db.sql.ExecContext(ctx,
+		`UPDATE wechat_accounts
+		 SET uin=?, alias=?, nickname=?, avatar=?, user_info=?, login_buffer=?, credentials=?, status=?, updated_at=?
+		 WHERE id=?`,
+		nullableInt(finalUIN), nullableString(finalAlias), nullableString(finalNick), nullableString(finalAvatar),
+		userJSON, loginBuffer, credJSON, nullableString(status), now, id,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return db.GetAccount(ctx, id)
+}
+
+func pcmgrAccountIDString(creds map[string]any) string {
+	if creds == nil {
+		return ""
+	}
+	pc, ok := creds["pcmgr"].(map[string]any)
+	if !ok || pc == nil {
+		return ""
+	}
+	switch v := pc["account_id"].(type) {
+	case float64:
+		if v > 0 {
+			return strconv.FormatInt(int64(v), 10)
+		}
+	case int64:
+		if v > 0 {
+			return strconv.FormatInt(v, 10)
+		}
+	case json.Number:
+		return v.String()
+	case string:
+		return strings.TrimSpace(v)
+	}
+	return ""
+}
+
+func extractAccountUnionID(acc *WechatAccount) string {
+	if acc == nil {
+		return ""
+	}
+	for _, m := range []map[string]any{acc.UserInfo, acc.Credentials} {
+		if m == nil {
+			continue
+		}
+		for _, k := range []string{"unionid", "union_id", "unionId"} {
+			if s, ok := m[k].(string); ok && strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(s)
+			}
+		}
+	}
+	if acc.Credentials != nil {
+		if pc, ok := acc.Credentials["pcmgr"].(map[string]any); ok && pc != nil {
+			for _, k := range []string{"unionid", "unionId"} {
+				if s, ok := pc[k].(string); ok && strings.TrimSpace(s) != "" {
+					return strings.TrimSpace(s)
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func (db *DB) ListAccounts(ctx context.Context) ([]*WechatAccount, error) {
@@ -648,11 +783,30 @@ func (db *DB) GetFeatureByName(ctx context.Context, name string) (*Feature, erro
 	return &f, nil
 }
 
+func (a *WechatAccount) ScanChannel() string {
+	if a == nil {
+		return "appstore"
+	}
+	if a.Credentials != nil {
+		if p, ok := a.Credentials["provider"].(string); ok && strings.EqualFold(strings.TrimSpace(p), "pcmgr") {
+			return "pcmgr"
+		}
+		if pc, ok := a.Credentials["pcmgr"].(map[string]any); ok && len(pc) > 0 {
+			return "pcmgr"
+		}
+	}
+	if strings.HasPrefix(strings.ToLower(a.OpenID), "pcmgr:") {
+		return "pcmgr"
+	}
+	return "appstore"
+}
+
 func (a *WechatAccount) Public() AccountPublic {
 	return AccountPublic{
 		ID:             a.ID,
 		OpenID:         a.OpenID,
 		UIN:            a.UIN,
+		ScanChannel:    a.ScanChannel(),
 		Alias:          a.Alias,
 		Nickname:       a.Nickname,
 		Avatar:         a.Avatar,
