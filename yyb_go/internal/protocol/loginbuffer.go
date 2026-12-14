@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"yyb_go/internal/pcmgr"
 )
 
 const (
@@ -67,14 +69,16 @@ func IsHardCredentialRevoked(err error) bool {
 }
 
 type LoginBufferCredentials struct {
-	OpenID            string `json:"openid"`
-	AccessToken       string `json:"accesstoken"`
-	RefreshToken      string `json:"refreshtoken"`
-	RefreshBusinessID string `json:"refresh_business_id,omitempty"`
-	LoginType         string `json:"logintype"`
-	Nickname          string `json:"nickname"`
-	ExpiresAt         int64  `json:"expires_at"`
-	ExpiresIn         int64  `json:"expires_in"`
+	Provider          string            `json:"provider,omitempty"`
+	PCMgr             pcmgr.Credentials `json:"pcmgr,omitempty"`
+	OpenID            string            `json:"openid"`
+	AccessToken       string            `json:"accesstoken"`
+	RefreshToken      string            `json:"refreshtoken"`
+	RefreshBusinessID string            `json:"refresh_business_id,omitempty"`
+	LoginType         string            `json:"logintype"`
+	Nickname          string            `json:"nickname"`
+	ExpiresAt         int64             `json:"expires_at"`
+	ExpiresIn         int64             `json:"expires_in"`
 }
 
 func CredentialsFromMap(m map[string]any) LoginBufferCredentials {
@@ -85,7 +89,25 @@ func CredentialsFromMap(m map[string]any) LoginBufferCredentials {
 			expiresAt = refreshedAt + expiresIn
 		}
 	}
+	var pc pcmgr.Credentials
+	if rawVal, ok := m["pcmgr"]; ok && rawVal != nil {
+		if rawBytes, err := json.Marshal(rawVal); err == nil {
+			_ = json.Unmarshal(rawBytes, &pc)
+		}
+	}
+	provider := strings.ToLower(strings.TrimSpace(stringFromMap(m, "provider")))
+	if provider == "" && pc.AccountID > 0 {
+		provider = "pcmgr"
+	}
+	if provider == "pcmgr" && expiresAt <= 0 && pc.Validate() == nil {
+		expiresAt = pc.NextRenewAt()
+		if pc.RenewedAt > 0 && expiresAt > pc.RenewedAt {
+			expiresIn = expiresAt - pc.RenewedAt
+		}
+	}
 	return LoginBufferCredentials{
+		Provider:          provider,
+		PCMgr:             pc,
 		OpenID:            stringFromMap(m, "openid"),
 		AccessToken:       stringFromMap(m, "accesstoken"),
 		RefreshToken:      stringFromMap(m, "refreshtoken"),
@@ -97,8 +119,16 @@ func CredentialsFromMap(m map[string]any) LoginBufferCredentials {
 	}
 }
 
+func (c LoginBufferCredentials) EffectiveProvider() string {
+	p := strings.ToLower(strings.TrimSpace(c.Provider))
+	if p == "pcmgr" || (p == "" && c.PCMgr.AccountID > 0) {
+		return "pcmgr"
+	}
+	return "appstore"
+}
+
 func (c LoginBufferCredentials) ToMap() map[string]any {
-	return map[string]any{
+	out := map[string]any{
 		"openid":               c.OpenID,
 		"accesstoken":          c.AccessToken,
 		"refreshtoken":         c.RefreshToken,
@@ -109,10 +139,46 @@ func (c LoginBufferCredentials) ToMap() map[string]any {
 		"expires_in":           defaultInt64(c.ExpiresIn, 7200),
 		"refresh_refreshed_at": time.Now().Unix(),
 	}
+	if c.EffectiveProvider() == "pcmgr" {
+		out["provider"] = "pcmgr"
+		out["pcmgr"] = c.PCMgr
+	} else if c.Provider != "" {
+		out["provider"] = c.Provider
+	}
+	return out
 }
 
 func (c LoginBufferCredentials) Expired(skew time.Duration) bool {
+	if c.EffectiveProvider() == "pcmgr" {
+		return c.PCMgr.Validate() != nil
+	}
 	return time.Now().Add(skew).Unix() >= c.ExpiresAt
+}
+
+// CanFetchBuffer reports whether the stored credentials can directly mint a fresh
+// WMPF login_buffer without rotating the outer refresh/login key first.
+func (c LoginBufferCredentials) CanFetchBuffer(skew time.Duration) bool {
+	if c.EffectiveProvider() == "pcmgr" {
+		return c.PCMgr.Validate() == nil
+	}
+	return c.AccessToken != "" && !c.Expired(skew)
+}
+
+// CanRefresh reports whether the stored credentials carry long-lived renewal material.
+func (c LoginBufferCredentials) CanRefresh() bool {
+	if c.EffectiveProvider() == "pcmgr" {
+		return c.PCMgr.Validate() == nil
+	}
+	return c.RefreshToken != ""
+}
+
+// ShouldBackgroundRenew reports whether the background keepalive loop should
+// proactively rotate the outer credential token/key at timestamp now.
+func (c LoginBufferCredentials) ShouldBackgroundRenew(now, aheadSec int64) bool {
+	if c.EffectiveProvider() == "pcmgr" {
+		return c.PCMgr.Validate() == nil && now >= c.PCMgr.NextRenewAt()
+	}
+	return c.RefreshToken != "" && c.ExpiresAt <= now+aheadSec
 }
 
 type LoginBufferResult struct {
@@ -134,6 +200,9 @@ func NewLoginBufferClient(timeout time.Duration) *LoginBufferClient {
 }
 
 func (c *LoginBufferClient) FetchLoginBuffer(ctx context.Context, creds LoginBufferCredentials) (string, error) {
+	if creds.EffectiveProvider() == "pcmgr" {
+		return pcmgr.FetchBuffer(ctx, c.httpClient, creds.PCMgr)
+	}
 	body, err := json.Marshal(loginBufferRequest{
 		ExtInfo: loginExtInfo{
 			ListS: loginListS{
@@ -174,6 +243,19 @@ func (c *LoginBufferClient) FetchLoginBuffer(ctx context.Context, creds LoginBuf
 }
 
 func (c *LoginBufferClient) RefreshCredentials(ctx context.Context, creds LoginBufferCredentials) (LoginBufferCredentials, error) {
+	if creds.EffectiveProvider() == "pcmgr" {
+		pc, err := pcmgr.Renew(ctx, c.httpClient, creds.PCMgr)
+		if err != nil {
+			return LoginBufferCredentials{}, err
+		}
+		creds.Provider = "pcmgr"
+		creds.PCMgr = pc
+		creds.ExpiresAt = pc.NextRenewAt()
+		if pc.RenewedAt > 0 && creds.ExpiresAt > pc.RenewedAt {
+			creds.ExpiresIn = creds.ExpiresAt - pc.RenewedAt
+		}
+		return creds, nil
+	}
 	if creds.RefreshToken == "" {
 		return LoginBufferCredentials{}, fmt.Errorf("missing refresh token")
 	}
@@ -282,6 +364,16 @@ func (c *LoginBufferClient) RefreshLoginBuffer(ctx context.Context, creds LoginB
 }
 
 func (c *LoginBufferClient) FetchUserInfo(ctx context.Context, creds LoginBufferCredentials) (map[string]any, error) {
+	if creds.EffectiveProvider() == "pcmgr" {
+		return map[string]any{
+			"nick_name":    creds.PCMgr.Nickname,
+			"nickname":     creds.PCMgr.Nickname,
+			"head_img_url": creds.PCMgr.Avatar,
+			"headimgurl":   creds.PCMgr.Avatar,
+			"unionid":      creds.PCMgr.UnionID,
+			"openid":       creds.OpenID,
+		}, nil
+	}
 	ts, nonce := timestampMS(), nonce4()
 	var data map[string]any
 	err := c.requestJSON(ctx, http.MethodGet, userInfoURL, nil, map[string]string{
