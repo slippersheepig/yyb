@@ -181,7 +181,43 @@
     .scan-sub {
       font-size: 13px;
       color: var(--muted);
-      margin-bottom: 16px;
+      margin-bottom: 12px;
+    }
+    .channel-switch {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 4px;
+      border-radius: 11px;
+      background: var(--card-soft);
+      border: 1px solid var(--border);
+      margin-bottom: 8px;
+    }
+    .channel-tab {
+      padding: 7px 8px;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.18s, color 0.18s, box-shadow 0.18s;
+    }
+    .channel-tab:hover {
+      color: var(--ink);
+    }
+    .channel-tab.active {
+      background: var(--card);
+      color: var(--primary);
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+    }
+    .channel-hint {
+      font-size: 11.5px;
+      color: var(--muted);
+      line-height: 1.45;
+      margin-bottom: 12px;
+      padding: 0 4px;
     }
     .camera-tip {
       background: var(--warn-soft);
@@ -588,7 +624,7 @@
       <div class="brand-logo">JD</div>
       <div class="brand-text">
         <h1>京东自动续期平台</h1>
-        <p>微信应用宝扫码授权 · 自动领京豆红包 · WxPusher 实时提醒</p>
+        <p>电脑管家 / 应用宝扫码授权 · 自动领京豆红包 · WxPusher 实时提醒</p>
       </div>
     </a>
     <div class="topbar-right">
@@ -603,6 +639,14 @@
       <div class="scan-badge">微信安全扫码授权</div>
       <div class="scan-title">微信扫码登录</div>
       <div class="scan-sub">扫描下方二维码完成授权，自动进入个人中心</div>
+
+      <div class="channel-switch" id="channelSwitch">
+        <button class="channel-tab active" id="tabPcmgr" type="button" onclick="switchChannel('pcmgr')">🛡️ 电脑管家（推荐）</button>
+        <button class="channel-tab" id="tabAppstore" type="button" onclick="switchChannel('appstore')">📱 应用宝通道</button>
+      </div>
+      <div class="channel-hint" id="channelHint">
+        当前使用腾讯电脑管家通道（约 30 天长效，旧账号重扫自动无缝合并并保留原绑定）
+      </div>
 
       <div class="camera-tip">
         📷 <strong>扫码提示：</strong>请用电脑或另一台设备打开本页，使用手机微信<strong>「扫一扫」摄像头</strong>对准扫描（微信安全机制不支持截图选相册或长按识别）。
@@ -659,8 +703,8 @@
             提示：下方各栏目均可点击标题折叠或展开；首次接入请按以下 6 步操作，全程约需 30 秒。
           </div>
           <ol>
-            <li>使用手机微信<strong>「扫一扫」摄像头</strong>扫描页面二维码，并在手机上点击确认完成应用宝授权；</li>
-            <li>扫码成功后，系统将自动保存您的应用宝登录状态，并跳转至<strong>「我的账号中心」</strong>；</li>
+            <li>使用手机微信<strong>「扫一扫」摄像头</strong>扫描页面二维码，并在手机上点击确认完成微信授权（默认使用更稳定的<strong>腾讯电脑管家</strong>通道）；</li>
+            <li>扫码成功后，系统将自动保存您的登录状态（旧应用宝账号重扫会自动原位合并），并跳转至<strong>「我的账号中心」</strong>；</li>
             <li>在个人中心点击 <strong>「📱 验证并获取京东CK」</strong> 按钮，大概率一次成功并出现绿色的「复制京东CK」按钮；</li>
             <li><strong>关键一步：</strong>在个人中心下方扫描二维码绑定 <strong>「WxPusher 实时消息提醒」</strong>，后续自动续期万一触发京东登录验证或需重新扫码，您的手机会收到实时通知；</li>
             <li>验证成功后您已自动加入代挂与按需续期，可直接关闭页面（也可按需点击复制 CK 备用）；</li>
@@ -679,7 +723,7 @@
           <ul>
             <li><strong>必须使用摄像头直扫：</strong>微信官方对登录类二维码启用了防钓鱼场景限制，<strong>无法通过保存截图去相册选图识别，也无法在微信内长按图片识别</strong>，请在电脑、平板或另一部手机屏幕上打开本页进行扫描。</li>
             <li><strong>微信与京东需已关联：</strong>请确保您扫码的微信号已绑定对应的京东账号（即微信「京东购物」小程序与手机京东 App 登录的是同一手机号账号）。</li>
-            <li><strong>更换微信或解除授权：</strong>本通道依赖微信应用宝授权，若您更换了微信号、修改了安全设置或微信侧授权自然到期，收到提醒后回到本页重新扫码即可。</li>
+            <li><strong>更换微信或解除授权：</strong>本通道依赖微信开放平台客户端（电脑管家 / 应用宝）授权，若您更换了微信号、修改了安全设置或微信侧授权自然到期，收到提醒后回到本页重新扫码即可。</li>
             <li><strong>免责声明：</strong>自动化任务受平台接口及风控规则变化影响，本站仅尽力维护服务稳定，不承诺固定收益。</li>
           </ul>
         </div>
@@ -785,6 +829,7 @@
     const QR_TTL_SEC = 115;
 
     let currentSid = null;
+    let currentChannel = 'pcmgr';
     let qrGenSeq = 0;
     let qrExpiresAtMs = 0;
     let cdTimer = null;
@@ -897,6 +942,26 @@
       });
     }
 
+    function updateChannelUI() {
+      const tabPc = $('tabPcmgr');
+      const tabApp = $('tabAppstore');
+      const hint = $('channelHint');
+      if (tabPc) tabPc.classList.toggle('active', currentChannel === 'pcmgr');
+      if (tabApp) tabApp.classList.toggle('active', currentChannel === 'appstore');
+      if (hint) {
+        hint.textContent = currentChannel === 'pcmgr'
+          ? '当前使用腾讯电脑管家通道（约 30 天长效，旧账号重扫自动无缝合并并保留原绑定）'
+          : '当前使用腾讯应用宝通道（若腾讯网关返回 HTTP 403 拒绝回调，请切回电脑管家通道扫码）';
+      }
+    }
+
+    function switchChannel(ch) {
+      if (isConfirming || ch === currentChannel) return;
+      currentChannel = ch;
+      updateChannelUI();
+      newQr('正在切换至' + (ch === 'pcmgr' ? '电脑管家' : '应用宝') + '通道…');
+    }
+
     async function newQr(autoReason) {
       if (isConfirming) return;
       qrGenSeq++;
@@ -912,9 +977,13 @@
       $('countdown').textContent = '';
 
       try {
-        const r = await api('POST', '/qr');
+        const r = await api('POST', '/qr?product=' + encodeURIComponent(currentChannel));
         if (myGen !== qrGenSeq) return;
         currentSid = r.session_id;
+        if (r.product) {
+          currentChannel = r.product;
+          updateChannelUI();
+        }
         const img = $('qrImg');
         img.onload = () => {
           if (myGen !== qrGenSeq) return;
@@ -1027,7 +1096,12 @@
         return;
       }
       showOverlay('登录入库失败');
-      setStatus('入库失败：' + ((lastErr && lastErr.message) || '请重新扫码'), 's-err');
+      const errMsg = (lastErr && lastErr.message) || '请重新扫码';
+      if (currentChannel === 'appstore' && String(errMsg).includes('403')) {
+        setStatus('入库失败：' + errMsg + '（建议点击上方「电脑管家」通道扫码）', 's-err');
+      } else {
+        setStatus('入库失败：' + errMsg, 's-err');
+      }
     }
 
     // 检查当前浏览器是否已有登录会话，若有则在右上角展示快捷入口
