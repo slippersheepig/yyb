@@ -981,15 +981,21 @@ func (a *App) buildMyAccountPayload(ctx context.Context, acc *store.WechatAccoun
 	}
 
 	if acc.Credentials != nil {
-		if rt, ok := acc.Credentials["refreshtoken"].(string); ok && strings.TrimSpace(rt) != "" {
+		creds := protocol.CredentialsFromMap(acc.Credentials)
+		detail["scan_channel"] = acc.ScanChannel()
+		if creds.CanRefresh() {
 			detail["has_refresh_token"] = true
 		}
-		if exp := anyInt64(acc.Credentials["expires_at"]); exp > 0 {
+		if creds.ExpiresAt > 0 {
+			detail["oauth_expires_at"] = creds.ExpiresAt
+		} else if exp := anyInt64(acc.Credentials["expires_at"]); exp > 0 {
 			detail["oauth_expires_at"] = exp
 		}
 		if refAt := anyInt64(acc.Credentials["refresh_refreshed_at"]); refAt > 0 {
 			detail["oauth_refreshed_at"] = refAt
 		}
+	} else {
+		detail["scan_channel"] = acc.ScanChannel()
 	}
 
 	if sessRow, err := a.db.GetSessionAny(ctx, acc.ID, a.cfg.TCPProxy); err == nil && sessRow != nil {
