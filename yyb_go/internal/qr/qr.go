@@ -11,12 +11,14 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"yyb_go/internal/pcmgr"
 	"yyb_go/internal/protocol"
 )
 
@@ -32,7 +34,48 @@ const (
 	// 以及 guid / qimei36 Cookie；缺少任一项都会返回 403 且不下发登录 Cookie。
 	appstoreUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.7559.248 Safari/537.36 YYBAppClient/5.10.7600.6722"
 	appstoreReferer   = "https://open.weixin.qq.com/"
+
+	pcmgrRedirectURI = "https://security.guanjia.qq.com/login"
 )
+
+// ScanChannel describes an available WeChat scan login channel.
+type ScanChannel struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Recommended bool   `json:"recommended"`
+}
+
+func ScanChannels() []ScanChannel {
+	def := DefaultProduct()
+	return []ScanChannel{
+		{ID: "pcmgr", Name: "腾讯电脑管家", Description: "独立网关换票 · 约 30 天有效期", Recommended: def == "pcmgr"},
+		{ID: "appstore", Name: "腾讯应用宝", Description: "应用宝 OAuth 授权通道", Recommended: def == "appstore"},
+	}
+}
+
+// DefaultProduct returns the default scan channel ("pcmgr" unless overridden by YYB_DEFAULT_SCAN_CHANNEL).
+func DefaultProduct() string {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv("YYB_DEFAULT_SCAN_CHANNEL")))
+	if raw == "appstore" || raw == "yyb" {
+		return "appstore"
+	}
+	return "pcmgr"
+}
+
+// NormalizeProduct normalizes an incoming product/channel query value.
+func NormalizeProduct(product string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(product)) {
+	case "":
+		return DefaultProduct(), nil
+	case "pcmgr", "guanjia":
+		return "pcmgr", nil
+	case "appstore", "yyb":
+		return "appstore", nil
+	default:
+		return "", fmt.Errorf("不支持的扫码通道: %s", product)
+	}
+}
 
 var (
 	uuidRE = regexp.MustCompile(`/connect/qrcode/([^"'>\s]+)`)
@@ -42,6 +85,8 @@ var (
 
 type Session struct {
 	ID                 string
+	Product            string
+	ClientGUID         string
 	State              string
 	Qimei36            string
 	WXUUID             string
@@ -105,7 +150,11 @@ func NewClient(timeout time.Duration) *Client {
 func (c *Client) LoginBuffers() *protocol.LoginBufferClient { return c.loginBuffers }
 
 func (c *Client) GetQRCodeImage(ctx context.Context) (ImageResult, error) {
-	sess, err := c.CreateSession(ctx)
+	return c.GetQRCodeImageForProduct(ctx, DefaultProduct())
+}
+
+func (c *Client) GetQRCodeImageForProduct(ctx context.Context, product string) (ImageResult, error) {
+	sess, err := c.CreateSessionForProduct(ctx, product)
 	if err != nil {
 		return ImageResult{}, err
 	}
@@ -117,34 +166,71 @@ func (c *Client) GetQRCodeImage(ctx context.Context) (ImageResult, error) {
 }
 
 func (c *Client) CreateSession(ctx context.Context) (*Session, error) {
+	return c.CreateSessionForProduct(ctx, DefaultProduct())
+}
+
+func (c *Client) CreateSessionForProduct(ctx context.Context, product string) (*Session, error) {
+	resolvedProduct, err := NormalizeProduct(product)
+	if err != nil {
+		return nil, err
+	}
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		return nil, err
 	}
 	hc := &http.Client{Timeout: c.timeout, Jar: jar}
-	// 每个扫码会话使用独立 state；应用宝网关会同时校验 state 与 guid/qimei36。
-	state, err := randomHex(16)
-	if err != nil {
-		return nil, err
+
+	var (
+		state      string
+		clientGUID string
+		qimei36    string
+		oauth      string
+		ua         = "Mozilla/5.0"
+	)
+
+	switch resolvedProduct {
+	case "pcmgr":
+		state = "233"
+		clientGUID, err = randomHex(16)
+		if err != nil {
+			return nil, err
+		}
+		oauth = "https://open.weixin.qq.com/connect/qrconnect?" + url.Values{
+			"appid":         {pcmgr.HostAppID},
+			"redirect_uri":  {pcmgrRedirectURI},
+			"response_type": {"code"},
+			"scope":         {oauthScope},
+			"state":         {state},
+			"self_redirect": {"true"},
+		}.Encode()
+	default: // "appstore"
+		// 每个扫码会话使用独立 state；应用宝网关会同时校验 state 与 guid/qimei36。
+		state, err = randomHex(16)
+		if err != nil {
+			return nil, err
+		}
+		clientGUID = state
+		qimei36, err = randomHex(18)
+		if err != nil {
+			return nil, err
+		}
+		ua = appstoreUserAgent
+		oauth = "https://open.weixin.qq.com/connect/qrconnect?" + url.Values{
+			"appid":         {appID},
+			"redirect_uri":  {oauthRedirectURI},
+			"scope":         {oauthScope},
+			"response_type": {"code"},
+			"state":         {state},
+			"fast_login":    {"1"},
+			"self_redirect": {"true"},
+		}.Encode()
 	}
-	qimei36, err := randomHex(18)
-	if err != nil {
-		return nil, err
-	}
-	oauth := "https://open.weixin.qq.com/connect/qrconnect?" + url.Values{
-		"appid":         {appID},
-		"redirect_uri":  {oauthRedirectURI},
-		"scope":         {oauthScope},
-		"response_type": {"code"},
-		"state":         {state},
-		"fast_login":    {"1"},
-		"self_redirect": {"true"},
-	}.Encode()
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, oauth, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", appstoreUserAgent)
+	req.Header.Set("User-Agent", ua)
 	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, err
@@ -162,6 +248,8 @@ func (c *Client) CreateSession(ctx context.Context) (*Session, error) {
 	wxuuid := m[1]
 	return &Session{
 		ID:         id,
+		Product:    resolvedProduct,
+		ClientGUID: clientGUID,
 		State:      state,
 		Qimei36:    qimei36,
 		WXUUID:     wxuuid,
@@ -283,6 +371,37 @@ func (c *Client) GetLoginBuffer(ctx context.Context, sess *Session) (protocol.Lo
 	}
 	if sess.AuthorizeCode == "" && sess.Credentials == nil {
 		return protocol.LoginBufferResult{}, fmt.Errorf("QR session is not authorized yet")
+	}
+	if sess.Product == "pcmgr" {
+		if sess.Credentials == nil {
+			pc, err := pcmgr.ExchangeCode(ctx, sess.HTTPClient, sess.AuthorizeCode, sess.ClientGUID)
+			// 一次性 OAuth code 消费后立即清空，防止重试时重复换票。
+			sess.AuthorizeCode = ""
+			if err != nil {
+				sess.authError = err
+				return protocol.LoginBufferResult{}, err
+			}
+			expiresAt := pc.NextRenewAt()
+			expiresIn := expiresAt - pc.RenewedAt
+			if expiresIn <= 0 {
+				expiresIn = 86400
+			}
+			sess.Credentials = &protocol.LoginBufferCredentials{
+				Provider:  "pcmgr",
+				PCMgr:     pc,
+				OpenID:    pc.Identity(),
+				Nickname:  pc.Nickname,
+				ExpiresAt: expiresAt,
+				ExpiresIn: expiresIn,
+			}
+		}
+		lb, err := c.loginBuffers.FetchLoginBuffer(ctx, *sess.Credentials)
+		if err != nil {
+			return protocol.LoginBufferResult{}, err
+		}
+		sess.LoginBuffer = lb
+		sess.Status = "confirmed"
+		return protocol.LoginBufferResult{LoginBuffer: lb, Credentials: *sess.Credentials}, nil
 	}
 	if sess.Credentials == nil {
 		creds, err := exchangeAppstore(ctx, sess)
