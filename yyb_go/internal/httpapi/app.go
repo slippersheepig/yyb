@@ -19,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 	httpSwagger "github.com/swaggo/http-swagger/v2"
 
+	"yyb_go/internal/pcmgr"
 	"yyb_go/internal/protocol"
 	"yyb_go/internal/qr"
 	"yyb_go/internal/store"
@@ -215,10 +216,10 @@ func (a *App) autoRefreshAll(ctx context.Context) {
 		if acc.Status != nil && *acc.Status == "expired" {
 			continue
 		}
-		// 1. 仅在 access_token 进入提前刷新窗口时执行纯 Token 续期并立即落库（不提前拉取 login_buffer）
+		// 1. 仅在凭据进入续期窗口时执行 Token/Key 续期并立即落库（应用宝提前刷新，电脑管家半周期续期）
 		if acc.Credentials != nil && !a.isUALBackedOff(acc.ID) {
 			creds := protocol.CredentialsFromMap(acc.Credentials)
-			if creds.RefreshToken != "" && creds.ExpiresAt <= now+aheadSec {
+			if creds.ShouldBackgroundRenew(now, aheadSec) {
 				a.refreshOneAccount(ctx, acc)
 			}
 		}
@@ -236,7 +237,7 @@ func (a *App) refreshOneAccount(ctx context.Context, acc *store.WechatAccount) {
 		return
 	}
 	creds := protocol.CredentialsFromMap(acc.Credentials)
-	if creds.RefreshToken == "" {
+	if !creds.CanRefresh() {
 		return
 	}
 	refreshCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -247,7 +248,7 @@ func (a *App) refreshOneAccount(ctx context.Context, acc *store.WechatAccount) {
 		_ = a.db.SetAccountCredential(context.WithoutCancel(ctx), acc.ID, acc.LoginBuffer, acc.Credentials)
 		_ = a.db.SetAccountStatus(context.WithoutCancel(ctx), acc.ID, "alive")
 		a.clearUALBackoff(acc.ID)
-		log.Printf("[autoRefresh] account %d (%s) OAuth token refreshed OK (expires_in=%ds, business=%s)", acc.ID, acc.OpenID, refreshed.ExpiresIn, refreshed.RefreshBusinessID)
+		log.Printf("[autoRefresh] account %d (%s) credential refreshed OK (provider=%s, expires_in=%ds)", acc.ID, acc.OpenID, refreshed.EffectiveProvider(), refreshed.ExpiresIn)
 		return
 	}
 	// 退避冷却避免每 2 分钟重复冲击腾讯 UAL；同时绝不清空可能仍可用的底层 WMPF AppSession/AutoAuth
@@ -290,6 +291,7 @@ func (a *App) Handler() http.Handler {
 		writeJSON(c.Writer, http.StatusOK, gin.H{"ok": true})
 	})
 	router.StaticFS("/static", http.Dir(a.resources.Static))
+	router.Any("/api/scan-channels", gin.WrapF(a.handleScanChannels))
 	router.Any("/qr", gin.WrapF(a.handleQRRoot))
 	router.Any("/qr/*path", gin.WrapF(a.handleQR))
 
@@ -513,6 +515,17 @@ func (a *App) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 	writeRawJSON(w, http.StatusOK, openAPISpec)
 }
 
+func (a *App) handleScanChannels(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"default_channel": qr.DefaultProduct(),
+		"channels":        qr.ScanChannels(),
+	})
+}
+
 func (a *App) handleQRRoot(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/qr" {
 		writeError(w, http.StatusNotFound, "qr session not found")
@@ -522,12 +535,32 @@ func (a *App) handleQRRoot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	var reqBody struct {
+		Product string `json:"product"`
+		Channel string `json:"channel"`
+	}
+	_ = decodeOptionalJSON(r, &reqBody)
+	product := strings.TrimSpace(r.URL.Query().Get("product"))
+	if product == "" {
+		product = strings.TrimSpace(r.URL.Query().Get("channel"))
+	}
+	if product == "" {
+		product = strings.TrimSpace(reqBody.Product)
+	}
+	if product == "" {
+		product = strings.TrimSpace(reqBody.Channel)
+	}
+	resolvedProduct, err := qr.NormalizeProduct(product)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	a.pruneQR()
 	ctx, cancel := context.WithTimeout(r.Context(), a.cfg.RequestTimeout+35*time.Second)
 	defer cancel()
-	img, err := a.qr.GetQRCodeImage(ctx)
+	img, err := a.qr.GetQRCodeImageForProduct(ctx, resolvedProduct)
 	if err != nil {
-		log.Printf("[qr] GetQRCodeImage failed: %v", err)
+		log.Printf("[qr] GetQRCodeImageForProduct(%s) failed: %v", resolvedProduct, err)
 		writeError(w, http.StatusFailedDependency, err.Error())
 		return
 	}
@@ -543,6 +576,7 @@ func (a *App) handleQRRoot(w http.ResponseWriter, r *http.Request) {
 	a.cleanupQR(keep)
 	out := map[string]any{
 		"session_id": img.Session.ID,
+		"product":    img.Session.Product,
 		"status":     img.Session.Status,
 		"image_url":  "/qr/" + img.Session.ID + "/image",
 	}
@@ -622,7 +656,7 @@ func (a *App) handleQR(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		result, err := a.qr.GetLoginBuffer(r.Context(), sess)
+		result, err := a.getLoginBufferWithRetry(r.Context(), sess)
 		if err != nil {
 			if !writeCallbackError(w, err) {
 				writeError(w, http.StatusConflict, "buffer not ready: "+err.Error())
@@ -1001,28 +1035,133 @@ func (a *App) serveAvatar(w http.ResponseWriter, r *http.Request, acc *store.Wec
 	writeError(w, http.StatusNotFound, "no avatar")
 }
 
+// getLoginBufferWithRetry absorbs the brief 1-3s propagation window right after
+// PCMgr code exchange where command 20138 can transiently return BufferRejectedError
+// (e.g. code=6) before succeeding. Single-use OAuth codes are never re-submitted.
+func (a *App) getLoginBufferWithRetry(ctx context.Context, sess *qr.Session) (protocol.LoginBufferResult, error) {
+	result, err := a.qr.GetLoginBuffer(ctx, sess)
+	if err == nil || !shouldRetryConfirmBuffer(err) {
+		return result, err
+	}
+	retryCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(600 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-retryCtx.Done():
+			return result, err
+		case <-ticker.C:
+			result, err = a.qr.GetLoginBuffer(retryCtx, sess)
+			if err == nil || !shouldRetryConfirmBuffer(err) {
+				return result, err
+			}
+		}
+	}
+}
+
+func shouldRetryConfirmBuffer(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var cbErr *qr.AppstoreCallbackError
+	if errors.As(err, &cbErr) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var bufRej *pcmgr.BufferRejectedError
+	return errors.As(err, &bufRej)
+}
+
+func extractScanUnionID(creds protocol.LoginBufferCredentials, userInfo map[string]any) string {
+	if s := strings.TrimSpace(creds.PCMgr.UnionID); s != "" {
+		return s
+	}
+	for _, k := range []string{"unionid", "union_id", "unionId"} {
+		if s := strings.TrimSpace(stringFromAny(userInfo[k])); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
 func (a *App) storeFromScan(ctx context.Context, loginBuffer string, creds protocol.LoginBufferCredentials, userInfo map[string]any) (*store.WechatAccount, error) {
-	openid := creds.OpenID
+	// 1. 优先尝试按 OpenID 或 UnionID 匹配已有账号
+	var existingAcc *store.WechatAccount
+	if acc, err := a.db.GetAccountByOpenID(ctx, creds.OpenID); err == nil && acc != nil {
+		existingAcc = acc
+	}
+	if existingAcc == nil {
+		if unionID := extractScanUnionID(creds, userInfo); unionID != "" {
+			if acc, err := a.db.FindAccountByUnionID(ctx, unionID); err == nil && acc != nil {
+				existingAcc = acc
+			}
+		}
+	}
+
+	seedOpenID := creds.OpenID
+	if existingAcc != nil && existingAcc.OpenID != "" {
+		seedOpenID = existingAcc.OpenID
+	}
+
+	// 2. 趁新拿到的 login_buffer 在有效期内立即建立 WMPF 会话，同时获取微信底层唯一 UIN，
+	//    以便将跨通道重扫（如旧应用宝账号改用电脑管家扫码）原位合并到同一账号（保留原 OpenID、青龙映射与 WxPusher 绑定）。
+	warmupCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	warmedSess, warmErr := a.pool.WarmupLoginBuffer(warmupCtx, loginBuffer, seedOpenID, a.cfg.TCPProxy)
+	cancel()
+
+	var uinPtr *int64
+	if warmErr == nil && warmedSess.Session.UIN > 0 {
+		u := warmedSess.Session.UIN
+		uinPtr = &u
+		if existingAcc == nil {
+			if byUIN, err := a.db.GetAccountByUIN(ctx, u); err == nil && byUIN != nil {
+				existingAcc = byUIN
+				log.Printf("[storeFromScan] matched existing account %d (%s) by WeChat UIN %d for in-place %s upgrade",
+					byUIN.ID, byUIN.OpenID, u, creds.EffectiveProvider())
+			}
+		}
+	}
+
+	targetOpenID := creds.OpenID
+	if existingAcc != nil && existingAcc.OpenID != "" {
+		targetOpenID = existingAcc.OpenID
+	}
 	nick := pickNickname(userInfo, creds.Nickname)
-	avatar := a.resolveAvatar(ctx, openid, userInfo)
+	avatar := a.resolveAvatar(ctx, targetOpenID, userInfo)
 	status := "alive"
-	acc, err := a.db.UpsertAccount(ctx, openid, loginBuffer, stringPtrMaybe(nick), stringPtrMaybe(nick), stringPtrMaybe(avatar), userInfo, creds.ToMap(), &status)
+
+	var (
+		acc *store.WechatAccount
+		err error
+	)
+	if existingAcc != nil {
+		acc, err = a.db.UpdateAccountInPlace(ctx, existingAcc.ID, loginBuffer, stringPtrMaybe(nick), stringPtrMaybe(avatar), userInfo, creds.ToMap(), &status, uinPtr)
+	} else {
+		acc, err = a.db.UpsertAccount(ctx, targetOpenID, loginBuffer, stringPtrMaybe(nick), stringPtrMaybe(nick), stringPtrMaybe(avatar), userInfo, creds.ToMap(), &status)
+	}
 	if err != nil {
 		return nil, err
 	}
-	// 重新扫码成功，清理旧会话缓存、退避状态、二验风险链接与重扫推送冷却
+
+	// 3. 重新扫码成功，清理旧会话缓存、退避状态、二验风险链接与重扫推送冷却，并保存刚预热的 WMPF 会话
 	a.clearUALBackoff(acc.ID)
 	_ = a.db.InvalidateAllSessions(ctx, acc.ID)
 	_ = a.db.SetJdRiskURL(ctx, acc.ID, "")
 	_ = a.db.MarkWxPusherNotified(ctx, acc.ID, "clear_rescan", 0)
-	// 趁刚拿到的 login_buffer 尚在有效期内，立即建立 WMPF 会话并落库，避免后续闲置导致 login_buffer 过期未消费
-	warmupCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	if warmErr := a.pool.CheckLiveness(warmupCtx, loginBuffer, acc.ID, a.cfg.TCPProxy); warmErr != nil {
+
+	if warmErr != nil {
 		log.Printf("[storeFromScan] account %d (%s) session warmup failed (will retry on demand): %v", acc.ID, acc.OpenID, warmErr)
-	} else if refreshedAcc, getErr := a.db.GetAccount(ctx, acc.ID); getErr == nil && refreshedAcc != nil {
-		acc = refreshedAcc
+	} else {
+		if saveErr := a.pool.SaveWarmedSession(ctx, acc.ID, warmedSess, a.cfg.TCPProxy); saveErr != nil {
+			log.Printf("[storeFromScan] account %d (%s) save warmed session error: %v", acc.ID, acc.OpenID, saveErr)
+		} else if refreshedAcc, getErr := a.db.GetAccount(ctx, acc.ID); getErr == nil && refreshedAcc != nil {
+			acc = refreshedAcc
+		}
 	}
-	cancel()
+
 	// Notify Telegram admins about the new login.
 	if a.tgBot != nil && acc != nil {
 		ev := tgbot.NewLoginEvent{
@@ -1181,34 +1320,38 @@ func shouldRebuildSession(err error) bool {
 		strings.Contains(msg, "did not contain application data")
 }
 
-// tryRefreshLoginBuffer attempts to obtain a fresh login_buffer from Tencent UAL
-// when ManualAuth rejects the stored one: first via an unexpired access_token,
-// then via RefreshCredentials (/pc_yyb/pcyyb_refresh_token + check_login) + FetchLoginBuffer.
-// Rotated OAuth credentials are always persisted even if FetchLoginBuffer fails.
+// tryRefreshLoginBuffer attempts to obtain a fresh login_buffer when ManualAuth
+// rejects the stored one:
+//   - For PCMgr (电脑管家): first calls native cmd 20138 (FetchBuffer) with the active
+//     30-day LoginKey, then falls back to cmd 20042 (Renew) + 20138 if needed.
+//   - For Appstore (应用宝): first calls FetchLoginBuffer with an unexpired access_token,
+//     then RefreshCredentials (/pc_yyb/pcyyb_refresh_token + check_login) + FetchLoginBuffer.
+// Rotated credentials are always persisted immediately even if FetchLoginBuffer fails.
 func (a *App) tryRefreshLoginBuffer(ctx context.Context, acc *store.WechatAccount) (bool, string) {
 	if acc == nil || acc.Credentials == nil {
-		return false, "no stored UAL credentials"
+		return false, "no stored credentials"
 	}
 	creds := protocol.CredentialsFromMap(acc.Credentials)
+	provider := creds.EffectiveProvider()
 	refreshCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 
 	var errs []string
-	if creds.AccessToken != "" && !creds.Expired(2*time.Minute) {
+	if creds.CanFetchBuffer(2 * time.Minute) {
 		lb, err := a.qr.LoginBuffers().FetchLoginBuffer(refreshCtx, creds)
 		if err == nil && lb != "" && lb != acc.LoginBuffer {
 			acc.LoginBuffer = lb
 			_ = a.db.SetAccountCredential(context.WithoutCancel(ctx), acc.ID, lb, creds.ToMap())
-			log.Printf("[loginBufferRefresh] account %d (%s) fetched fresh login_buffer via active access_token", acc.ID, acc.OpenID)
+			log.Printf("[loginBufferRefresh] account %d (%s) fetched fresh login_buffer via active %s credential", acc.ID, acc.OpenID, provider)
 			return true, ""
 		}
 		if err != nil {
 			errs = append(errs, "fetch_login_buffer: "+err.Error())
 		}
 	}
-	if creds.RefreshToken != "" {
+	if creds.CanRefresh() {
 		res, err := a.qr.RefreshLoginBuffer(refreshCtx, creds)
-		if res.Refreshed && res.Credentials.AccessToken != "" {
+		if res.Refreshed {
 			acc.Credentials = res.Credentials.ToMap()
 			lb := acc.LoginBuffer
 			if res.LoginBuffer != "" {
@@ -1219,14 +1362,14 @@ func (a *App) tryRefreshLoginBuffer(ctx context.Context, acc *store.WechatAccoun
 			a.clearUALBackoff(acc.ID)
 		}
 		if err == nil && res.LoginBuffer != "" {
-			log.Printf("[loginBufferRefresh] account %d (%s) refreshed login_buffer via UAL refresh_token", acc.ID, acc.OpenID)
+			log.Printf("[loginBufferRefresh] account %d (%s) refreshed login_buffer via %s renewal", acc.ID, acc.OpenID, provider)
 			return true, ""
 		}
 		if err != nil {
-			errs = append(errs, "ual_refresh: "+err.Error())
+			errs = append(errs, provider+"_refresh: "+err.Error())
 		}
 	} else {
-		errs = append(errs, "ual_refresh: missing refresh_token")
+		errs = append(errs, provider+"_refresh: missing renewal credential")
 	}
 	return false, strings.Join(errs, "; ")
 }
