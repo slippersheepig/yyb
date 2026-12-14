@@ -77,11 +77,12 @@ func pbParse(data []byte) map[int]any {
 				return out
 			}
 			i = ni
-			if i+int(ln) > len(data) {
+			if ln > uint64(len(data)-i) {
 				return out
 			}
-			raw := append([]byte(nil), data[i:i+int(ln)]...)
-			i += int(ln)
+			end := i + int(ln)
+			raw := append([]byte(nil), data[i:end]...)
+			i = end
 			out[fn] = raw
 		default:
 			return out
@@ -115,11 +116,12 @@ func protobufToMap(data []byte) map[string]any {
 				return out
 			}
 			i = ni
-			if i+int(ln) > len(data) {
+			if ln > uint64(len(data)-i) {
 				return out
 			}
-			raw := data[i : i+int(ln)]
-			i += int(ln)
+			end := i + int(ln)
+			raw := data[i:end]
+			i = end
 			if utf8.Valid(raw) {
 				s := string(raw)
 				if isPrintableShort(s) {
