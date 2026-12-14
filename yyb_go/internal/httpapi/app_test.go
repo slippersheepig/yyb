@@ -130,4 +130,18 @@ func TestHandlerServesGinRoutesAndSwaggerDocs(t *testing.T) {
 	if adminGet.Code != http.StatusFound || adminGet.Header().Get("Location") != "/login" {
 		t.Fatalf("GET /admin expected 302 -> /login, got status=%d loc=%q", adminGet.Code, adminGet.Header().Get("Location"))
 	}
+
+	// GET /api/scan-channels exposes default pcmgr channel.
+	chRec := httptest.NewRecorder()
+	handler.ServeHTTP(chRec, httptest.NewRequest(http.MethodGet, "/api/scan-channels", nil))
+	if chRec.Code != http.StatusOK || !strings.Contains(chRec.Body.String(), `"default_channel":"pcmgr"`) {
+		t.Fatalf("GET /api/scan-channels status=%d body=%s", chRec.Code, chRec.Body.String())
+	}
+
+	// POST /qr with unsupported product returns HTTP 400.
+	badQR := httptest.NewRecorder()
+	handler.ServeHTTP(badQR, httptest.NewRequest(http.MethodPost, "/qr?product=unknown_channel", nil))
+	if badQR.Code != http.StatusBadRequest {
+		t.Fatalf("POST /qr?product=unknown_channel expected 400, got %d", badQR.Code)
+	}
 }
