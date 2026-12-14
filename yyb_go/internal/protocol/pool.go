@@ -175,7 +175,7 @@ func (p *Pool) GetH5Code(ctx context.Context, loginBuffer, appID, redirectURI, s
 
 func (p *Pool) GetPhoneNumber(ctx context.Context, loginBuffer, appID string, accountID int64, tcpProxy string) (map[string]any, error) {
 	return p.run(ctx, loginBuffer, accountID, tcpProxy, func(ctx context.Context, st WmpfSession) (map[string]any, error) {
-		plain := buildPhoneRequest(st.Session.UIN, appID)
+		plain := buildPhoneRequest(st.Session.UIN, appID, st.Session.HostAppID)
 		envelope, err := buildTransferPacket(st.Session, plain)
 		if err != nil {
 			return nil, err
@@ -190,7 +190,7 @@ func (p *Pool) GetPhoneNumber(ctx context.Context, loginBuffer, appID string, ac
 
 func (p *Pool) OperateWXData(ctx context.Context, loginBuffer, appID string, payload map[string]any, accountID int64, tcpProxy string) (map[string]any, error) {
 	return p.run(ctx, loginBuffer, accountID, tcpProxy, func(ctx context.Context, st WmpfSession) (map[string]any, error) {
-		plain, err := buildOperateRequest(st.Session.UIN, appID, payload)
+		plain, err := buildOperateRequest(st.Session.UIN, appID, payload, st.Session.HostAppID)
 		if err != nil {
 			return nil, err
 		}
@@ -214,6 +214,35 @@ func (p *Pool) CheckLiveness(ctx context.Context, loginBuffer string, accountID 
 	effective := effectiveProxy(tcpProxy, p.cfg.TCPProxy)
 	_, err := p.state(ctx, loginBuffer, accountID, effective)
 	return err
+}
+
+// WarmupLoginBuffer performs ManualAuth directly against a freshly scanned login_buffer
+// before an account row is committed, returning the established WmpfSession (including UIN)
+// so callers can match and upgrade existing accounts by WeChat UIN without duplicate rows.
+func (p *Pool) WarmupLoginBuffer(ctx context.Context, loginBuffer, seedOpenID, tcpProxy string) (WmpfSession, error) {
+	effective := effectiveProxy(tcpProxy, p.cfg.TCPProxy)
+	if err := acquire(ctx, p.loginSem); err != nil {
+		return WmpfSession{}, err
+	}
+	defer release(p.loginSem)
+	loginCtx, cancel := context.WithTimeout(ctx, p.cfg.LoginTimeout)
+	defer cancel()
+	return p.loginAndSession(loginCtx, loginBuffer, seedOpenID, effective)
+}
+
+// SaveWarmedSession persists a WmpfSession produced by WarmupLoginBuffer onto accountID.
+func (p *Pool) SaveWarmedSession(ctx context.Context, accountID int64, st WmpfSession, tcpProxy string) error {
+	effective := effectiveProxy(tcpProxy, p.cfg.TCPProxy)
+	uin := st.Session.UIN
+	if uin > 0 {
+		_ = p.db.SetAccountUIN(ctx, accountID, uin)
+	}
+	expiresAt := sessionExpiresAt(st, p.cfg.SessionTTL)
+	if err := p.db.PutSession(ctx, accountID, &uin, st.toBlob(), expiresAt, effective); err != nil {
+		return err
+	}
+	log.Printf("[pool] account %d ManualAuth warmed up (uin=%d, host=%s, psk_lifetime=%ds)", accountID, uin, string(st.Session.HostAppID), st.PSK.Lifetime)
+	return nil
 }
 
 // RefreshSessionPSK renews only the outer MMTLS 0-RTT PSK ticket via an anonymous
