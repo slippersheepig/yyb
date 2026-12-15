@@ -137,13 +137,14 @@ func NewApp(cfg Config) (*App, error) {
 	}, nil
 }
 
-// StartAutoRefresh launches a background goroutine aligned with official PC YYB
-// (AndrowsSvr.exe):
+// StartAutoRefresh launches a background goroutine for lightweight credential
+// renewal and WMPF session maintenance:
 //   - Lightweight DB scan every KeepAliveInterval (default 2m; no network traffic
 //     unless an account is actually within its renewal window).
-//   - Token-only refresh via /pc_yyb/pcyyb_refresh_token (and /pc_yyb/pcyyb_check_login
-//     on -109) when access_token expires within KeepAliveAhead (default 5m), persisting
-//     rotated tokens immediately without prematurely minting login_buffer.
+//   - Outer credential renewal: PCMgr rotates LoginKey on its half-interval
+//     schedule (cmd 20042); Appstore refreshes via /pc_yyb/pcyyb_refresh_token
+//     (and /pc_yyb/pcyyb_check_login on -109) within KeepAliveAhead (default 5m),
+//     persisting rotated credentials immediately without prematurely minting login_buffer.
 //   - Proactive anonymous MMTLS PSK renewal for active WMPF sessions.
 func (a *App) StartAutoRefresh(ctx context.Context) {
 	if a.cfg.KeepAliveInterval < 0 {
@@ -573,7 +574,7 @@ func (a *App) handleQRRoot(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	img, err := a.qr.GetQRCodeImageForProductWithDevice(ctx, resolvedProduct, boundGUID, boundQimei)
 	if err != nil {
-		log.Printf("[qr] GetQRCodeImageForProduct(%s) failed: %v", resolvedProduct, err)
+		log.Printf("[qr] GetQRCodeImageForProductWithDevice(%s) failed: %v", resolvedProduct, err)
 		writeError(w, http.StatusFailedDependency, err.Error())
 		return
 	}
@@ -1048,9 +1049,6 @@ func (a *App) serveAvatar(w http.ResponseWriter, r *http.Request, acc *store.Wec
 	writeError(w, http.StatusNotFound, "no avatar")
 }
 
-// getLoginBufferWithRetry absorbs the brief 1-3s propagation window right after
-// PCMgr code exchange where command 20138 can transiently return BufferRejectedError
-// (e.g. code=6) before succeeding. Single-use OAuth codes are never re-submitted.
 // accountDeviceIdentity 读取应用宝账号已绑定的设备标识。
 func accountDeviceIdentity(acc *store.WechatAccount) (guid, qimei string) {
 	if acc == nil || acc.Credentials == nil {
@@ -1065,6 +1063,7 @@ func accountDeviceIdentity(acc *store.WechatAccount) (guid, qimei string) {
 	return guid, qimei
 }
 
+// firstNonEmpty returns the first string in values containing non-whitespace characters.
 func firstNonEmpty(values ...string) string {
 	for _, v := range values {
 		if strings.TrimSpace(v) != "" {
@@ -1074,6 +1073,9 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+// getLoginBufferWithRetry absorbs the brief 1-3s propagation window right after
+// PCMgr code exchange where command 20138 can transiently return BufferRejectedError
+// (e.g. code=6) before succeeding. Single-use OAuth codes are never re-submitted.
 func (a *App) getLoginBufferWithRetry(ctx context.Context, sess *qr.Session) (protocol.LoginBufferResult, error) {
 	result, err := a.qr.GetLoginBuffer(ctx, sess)
 	if err == nil || !shouldRetryConfirmBuffer(err) {
@@ -1689,7 +1691,7 @@ func writeRawJSON(w http.ResponseWriter, status int, v any) {
 }
 
 // writeCallbackError 将应用宝 OAuth 回调失败映射为不可重试的 422，
-// 避免前端章同一个已消费的一次性 code 反复重试。
+// 避免前端拿同一个已消费的一次性 code 反复重试。
 func writeCallbackError(w http.ResponseWriter, err error) bool {
 	var callback *qr.AppstoreCallbackError
 	if !errors.As(err, &callback) {
