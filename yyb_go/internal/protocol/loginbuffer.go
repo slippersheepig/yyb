@@ -441,33 +441,41 @@ func (c *LoginBufferClient) requestJSON(ctx context.Context, method, url string,
 type loginBufferRequest struct {
 	ExtInfo loginExtInfo `json:"extInfo"`
 }
+
 type loginExtInfo struct {
 	ListS loginListS `json:"listS"`
 	ListI loginListI `json:"listI"`
 }
+
 type loginListS struct {
 	UnionID     loginValueString `json:"unionid"`
 	UserID      loginValueString `json:"user_id"`
 	AccessToken loginValueString `json:"access_token"`
 }
+
 type loginListI struct {
 	UserType loginValueInt `json:"user_type"`
 }
+
 type loginValueString struct {
 	Value []string `json:"value"`
 }
+
 type loginValueInt struct {
 	Value []int `json:"value"`
 }
+
 type refreshTokenRequest struct {
 	UserInfo refreshTokenUserInfo `json:"userInfo"`
 }
+
 type refreshTokenUserInfo struct {
 	OpenID       string `json:"openId"`
 	RefreshToken string `json:"refreshToken"`
 	AccessToken  string `json:"accessToken"`
 	LoginType    string `json:"loginType"`
 }
+
 type loginCredentialResponse struct {
 	Code          json.RawMessage `json:"code"`
 	Message       any             `json:"msg"`
