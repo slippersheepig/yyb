@@ -79,6 +79,12 @@ type LoginBufferCredentials struct {
 	Nickname          string            `json:"nickname"`
 	ExpiresAt         int64             `json:"expires_at"`
 	ExpiresIn         int64             `json:"expires_in"`
+	// DeviceGUID / DeviceQimei36 为应用宝渠道持久化绑定的账号独立设备标识。
+	// 腾讯自 2026-12 起在 pcyyb_oauth 回调上校验 guid 是否已在应用宝设备网关登记，
+	// 多账号共用同一设备标识会触发 HTTP 403；换票成功后随凭据一起持久化，
+	// 账号更新重扫时复用，避免每次扫码都生成新设备。
+	DeviceGUID    string `json:"device_guid,omitempty"`
+	DeviceQimei36 string `json:"device_qimei36,omitempty"`
 }
 
 func CredentialsFromMap(m map[string]any) LoginBufferCredentials {
@@ -116,6 +122,8 @@ func CredentialsFromMap(m map[string]any) LoginBufferCredentials {
 		Nickname:          stringFromMap(m, "nickname"),
 		ExpiresAt:         expiresAt,
 		ExpiresIn:         expiresIn,
+		DeviceGUID:        stringFromMap(m, "device_guid"),
+		DeviceQimei36:     stringFromMap(m, "device_qimei36"),
 	}
 }
 
@@ -144,6 +152,12 @@ func (c LoginBufferCredentials) ToMap() map[string]any {
 		out["pcmgr"] = c.PCMgr
 	} else if c.Provider != "" {
 		out["provider"] = c.Provider
+	}
+	if c.DeviceGUID != "" {
+		out["device_guid"] = c.DeviceGUID
+	}
+	if c.DeviceQimei36 != "" {
+		out["device_qimei36"] = c.DeviceQimei36
 	}
 	return out
 }
