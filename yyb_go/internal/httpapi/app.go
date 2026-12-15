@@ -687,6 +687,8 @@ func (a *App) handleQR(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sess.SetConfirmedAccountID(acc.ID)
+		// 登录凭据已落库，设备登记长连接不再需要，立即释放。
+		sess.Close()
 		_ = os.Remove(a.resources.qrPath(sessionID))
 		// Keep session entry briefly until pruneQR() expires it so duplicate/retried confirm calls stay idempotent.
 		userToken, err := a.db.CreateUserSession(r.Context(), acc.ID, 7*24*time.Hour)
@@ -1632,25 +1634,28 @@ func (a *App) getQRSession(id string) *qr.Session {
 
 func (a *App) dropQRSession(id string) {
 	a.mu.Lock()
+	sess := a.qrSessions[id]
 	delete(a.qrSessions, id)
 	a.mu.Unlock()
+	// 释放应用宝设备登记长连接（非应用宝会话为空操作）。
+	sess.Close()
 	_ = os.Remove(a.resources.qrPath(id))
 }
 
 func (a *App) pruneQR() {
 	a.mu.Lock()
-	var drop []string
+	var drop []*qr.Session
 	for sid, sess := range a.qrSessions {
 		if sess.Age() > a.cfg.QRSessionTTL {
-			drop = append(drop, sid)
+			drop = append(drop, sess)
+			delete(a.qrSessions, sid)
 		}
 	}
-	for _, sid := range drop {
-		delete(a.qrSessions, sid)
-	}
 	a.mu.Unlock()
-	for _, sid := range drop {
-		_ = os.Remove(a.resources.qrPath(sid))
+	for _, sess := range drop {
+		// 释放应用宝设备登记长连接，避免未完成的扫码会话长期占用连接。
+		sess.Close()
+		_ = os.Remove(a.resources.qrPath(sess.ID))
 	}
 }
 
