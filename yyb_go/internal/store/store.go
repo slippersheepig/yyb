@@ -1037,8 +1037,11 @@ func (db *DB) PushWxMessage(ctx context.Context, accountID int64, msgType, conte
 	}
 	id, _ := res.LastInsertId()
 	return &WxMessage{
-		ID: id, WechatAccountID: accountID, MsgType: msgType,
-		Content: content, CreatedAt: time.Now().Unix(),
+		ID:              id,
+		WechatAccountID: accountID,
+		MsgType:         msgType,
+		Content:         content,
+		CreatedAt:       time.Now().Unix(),
 	}, nil
 }
 
