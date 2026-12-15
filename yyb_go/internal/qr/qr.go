@@ -31,8 +31,9 @@ const (
 	longPollBase     = "https://long.open.weixin.qq.com/connect/l/qrconnect"
 
 	// 腾讯自 2026-12-11 起在 pcyyb_oauth 回调上校验应用宝客户端 UA、Referer
-	// 以及 guid / qimei36 Cookie；缺少任一项都会返回 403 且不下发登录 Cookie。
-	appstoreUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.7559.248 Safari/537.36 YYBAppClient/5.10.7600.6722"
+	// 以及 guid / qimei36 Cookie；自 2026-12-14 起还要求 guid 已在应用宝设备网关登记，
+	// 否则回调返回 403 且不下发登录 Cookie。UA 与官方客户端（CefView）保持一致。
+	appstoreUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0 CefView/1.0 (Windows; en-us) YYBAppClient/5.10.7600.6722 Safari/537.36"
 	appstoreReferer   = "https://open.weixin.qq.com/"
 
 	pcmgrRedirectURI = "https://security.guanjia.qq.com/login"
@@ -138,6 +139,8 @@ type PollResult struct {
 type Client struct {
 	timeout      time.Duration
 	loginBuffers *protocol.LoginBufferClient
+	// offlineMint 仅用于测试：跳过设备网关登记，直接生成 guid。
+	offlineMint bool
 }
 
 func NewClient(timeout time.Duration) *Client {
@@ -147,6 +150,18 @@ func NewClient(timeout time.Duration) *Client {
 	}
 }
 
+func (c *Client) dialOptions() appstoreDialOptions {
+	if c == nil {
+		return appstoreDialOptions{}
+	}
+	return appstoreDialOptions{Timeout: c.timeout}
+}
+
+func (c *Client) resolveDevice(ctx context.Context, boundGUID, boundQimei string, ensureRegistered bool) (appstoreDevice, error) {
+	offline := c != nil && c.offlineMint
+	return resolveAppstoreDevice(ctx, boundGUID, boundQimei, c.dialOptions(), ensureRegistered, offline)
+}
+
 func (c *Client) LoginBuffers() *protocol.LoginBufferClient { return c.loginBuffers }
 
 func (c *Client) GetQRCodeImage(ctx context.Context) (ImageResult, error) {
@@ -154,7 +169,13 @@ func (c *Client) GetQRCodeImage(ctx context.Context) (ImageResult, error) {
 }
 
 func (c *Client) GetQRCodeImageForProduct(ctx context.Context, product string) (ImageResult, error) {
-	sess, err := c.CreateSessionForProduct(ctx, product)
+	return c.GetQRCodeImageForProductWithDevice(ctx, product, "", "")
+}
+
+// GetQRCodeImageForProductWithDevice 在更新已有应用宝账号时复用其绑定的设备标识，
+// 避免每次重扫都生成并登记新设备。
+func (c *Client) GetQRCodeImageForProductWithDevice(ctx context.Context, product, boundGUID, boundQimei string) (ImageResult, error) {
+	sess, err := c.CreateSessionForProductWithDevice(ctx, product, boundGUID, boundQimei)
 	if err != nil {
 		return ImageResult{}, err
 	}
@@ -170,9 +191,23 @@ func (c *Client) CreateSession(ctx context.Context) (*Session, error) {
 }
 
 func (c *Client) CreateSessionForProduct(ctx context.Context, product string) (*Session, error) {
+	return c.CreateSessionForProductWithDevice(ctx, product, "", "")
+}
+
+// CreateSessionForProductWithDevice 创建扫码会话；应用宝渠道会先为本次会话分配
+// （或复用 boundGUID 指定的）已登记设备 guid，并以该 guid 作为 OAuth state。
+func (c *Client) CreateSessionForProductWithDevice(ctx context.Context, product, boundGUID, boundQimei string) (*Session, error) {
 	resolvedProduct, err := NormalizeProduct(product)
 	if err != nil {
 		return nil, err
+	}
+	var device appstoreDevice
+	if resolvedProduct == "appstore" {
+		resolved, err := c.resolveDevice(ctx, boundGUID, boundQimei, true)
+		if err != nil {
+			return nil, err
+		}
+		device = resolved
 	}
 	jar, err := cookiejar.New(nil)
 	if err != nil {
@@ -204,15 +239,16 @@ func (c *Client) CreateSessionForProduct(ctx context.Context, product string) (*
 			"self_redirect": {"true"},
 		}.Encode()
 	default: // "appstore"
-		// 每个扫码会话使用独立 state；应用宝网关会同时校验 state 与 guid/qimei36。
-		state, err = randomHex(16)
-		if err != nil {
-			return nil, err
-		}
-		clientGUID = state
-		qimei36, err = randomHex(18)
-		if err != nil {
-			return nil, err
+		// 设备 guid 必须已在应用宝网关登记（见 appstore_device.go），同时作为 OAuth state，
+		// 回调时以 Cookie guid=<state> 一并提交；qimei36 为 36 位十六进制设备指纹。
+		state = device.GUID
+		clientGUID = device.GUID
+		qimei36 = device.Qimei36
+		if qimei36 == "" {
+			qimei36, err = randomHex(18)
+			if err != nil {
+				return nil, err
+			}
 		}
 		ua = appstoreUserAgent
 		oauth = "https://open.weixin.qq.com/connect/qrconnect?" + url.Values{
@@ -442,11 +478,17 @@ func (e *AppstoreCallbackError) Error() string {
 
 // exchangeAppstore 用一次性 code 调 pcyyb_oauth 换取 openid / accesstoken Cookie。
 // 腾讯在 2026-12-11 后要求请求携带应用宝客户端 UA、Referer，
-// 以及与本次授权会话绑定的 guid（= state）与 qimei36 Cookie。
+// 以及与本次授权会话绑定的 guid（= state）与 qimei36 Cookie；guid 还必须已在
+// 应用宝设备网关登记，否则回调返回 403。换票成功后把设备标识写入凭据以便持久化。
 func exchangeAppstore(ctx context.Context, sess *Session) (protocol.LoginBufferCredentials, error) {
-	if sess.State == "" {
+	guid := strings.TrimSpace(sess.ClientGUID)
+	if guid == "" {
+		guid = strings.TrimSpace(sess.State)
+	}
+	if guid == "" {
 		return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{Reason: "缺少授权会话状态（state）"}
 	}
+	sess.ClientGUID, sess.State = guid, guid
 	qimei36 := strings.TrimSpace(sess.Qimei36)
 	if qimei36 == "" {
 		var err error
@@ -459,7 +501,7 @@ func exchangeAppstore(ctx context.Context, sess *Session) (protocol.LoginBufferC
 	cb := callbackURL + "?" + url.Values{
 		"login_type": {"WX"},
 		"code":       {sess.AuthorizeCode},
-		"state":      {sess.State},
+		"state":      {guid},
 	}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cb, nil)
 	if err != nil {
@@ -467,7 +509,7 @@ func exchangeAppstore(ctx context.Context, sess *Session) (protocol.LoginBufferC
 	}
 	req.Header.Set("User-Agent", appstoreUserAgent)
 	req.Header.Set("Referer", appstoreReferer)
-	req.AddCookie(&http.Cookie{Name: "guid", Value: sess.State})
+	req.AddCookie(&http.Cookie{Name: "guid", Value: guid})
 	req.AddCookie(&http.Cookie{Name: "qimei36", Value: qimei36})
 	resp, err := sess.HTTPClient.Do(req)
 	if err != nil {
@@ -479,7 +521,7 @@ func exchangeAppstore(ctx context.Context, sess *Session) (protocol.LoginBufferC
 		redirected := resp.Request != nil && resp.Request.Response != nil
 		reason := "上游返回异常状态"
 		if resp.StatusCode == http.StatusForbidden {
-			reason = "回调请求被拒绝，账号未保存"
+			reason = "回调请求被拒绝（设备标识无效或未登记），账号未保存"
 			if redirected {
 				reason = "回调跳转后的请求被拒绝，账号未保存"
 			}
@@ -494,6 +536,8 @@ func exchangeAppstore(ctx context.Context, sess *Session) (protocol.LoginBufferC
 			Status: resp.StatusCode, Reason: "未收到必要的登录 Cookie（openid / accesstoken）",
 		}
 	}
+	creds.DeviceGUID = guid
+	creds.DeviceQimei36 = qimei36
 	return creds, nil
 }
 
