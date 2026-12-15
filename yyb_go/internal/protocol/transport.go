@@ -36,6 +36,11 @@ func parseTCPProxy(value string) (*tcpProxy, error) {
 	return &tcpProxy{Scheme: u.Scheme, Host: u.Hostname(), Port: u.Port()}, nil
 }
 
+// DialTCP 按代理配置拨号：proxyValue 为空时直连，支持 socks5:// / http-connect://。
+func DialTCP(ctx context.Context, host string, port int, timeout time.Duration, proxyValue string, fallbackDirect bool) (net.Conn, error) {
+	return dialTCP(ctx, host, port, timeout, proxyValue, fallbackDirect)
+}
+
 func dialTCP(ctx context.Context, host string, port int, timeout time.Duration, proxyValue string, fallbackDirect bool) (net.Conn, error) {
 	proxy, err := parseTCPProxy(proxyValue)
 	if err != nil {
