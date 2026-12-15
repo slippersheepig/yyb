@@ -538,6 +538,8 @@ func (a *App) handleQRRoot(w http.ResponseWriter, r *http.Request) {
 	var reqBody struct {
 		Product string `json:"product"`
 		Channel string `json:"channel"`
+		Ref     string `json:"ref"`
+		Account string `json:"account"`
 	}
 	_ = decodeOptionalJSON(r, &reqBody)
 	product := strings.TrimSpace(r.URL.Query().Get("product"))
@@ -555,10 +557,21 @@ func (a *App) handleQRRoot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// 更新已有应用宝账号重扫时，复用该账号已绑定的设备 guid / qimei36，
+	// 避免每次重扫都登记新设备。仅接受明确传入且可解析的账号引用。
+	boundGUID, boundQimei := "", ""
+	if accountRef := strings.TrimSpace(firstNonEmpty(r.URL.Query().Get("ref"), r.URL.Query().Get("account"), reqBody.Ref, reqBody.Account)); accountRef != "" {
+		acc, accErr := a.db.ResolveAccount(r.Context(), accountRef)
+		if accErr != nil {
+			writeError(w, http.StatusNotFound, "account not found: "+accountRef)
+			return
+		}
+		boundGUID, boundQimei = accountDeviceIdentity(acc)
+	}
 	a.pruneQR()
 	ctx, cancel := context.WithTimeout(r.Context(), a.cfg.RequestTimeout+35*time.Second)
 	defer cancel()
-	img, err := a.qr.GetQRCodeImageForProduct(ctx, resolvedProduct)
+	img, err := a.qr.GetQRCodeImageForProductWithDevice(ctx, resolvedProduct, boundGUID, boundQimei)
 	if err != nil {
 		log.Printf("[qr] GetQRCodeImageForProduct(%s) failed: %v", resolvedProduct, err)
 		writeError(w, http.StatusFailedDependency, err.Error())
@@ -1038,6 +1051,29 @@ func (a *App) serveAvatar(w http.ResponseWriter, r *http.Request, acc *store.Wec
 // getLoginBufferWithRetry absorbs the brief 1-3s propagation window right after
 // PCMgr code exchange where command 20138 can transiently return BufferRejectedError
 // (e.g. code=6) before succeeding. Single-use OAuth codes are never re-submitted.
+// accountDeviceIdentity 读取应用宝账号已绑定的设备标识。
+func accountDeviceIdentity(acc *store.WechatAccount) (guid, qimei string) {
+	if acc == nil || acc.Credentials == nil {
+		return "", ""
+	}
+	if v, ok := acc.Credentials["device_guid"].(string); ok {
+		guid = v
+	}
+	if v, ok := acc.Credentials["device_qimei36"].(string); ok {
+		qimei = v
+	}
+	return guid, qimei
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func (a *App) getLoginBufferWithRetry(ctx context.Context, sess *qr.Session) (protocol.LoginBufferResult, error) {
 	result, err := a.qr.GetLoginBuffer(ctx, sess)
 	if err == nil || !shouldRetryConfirmBuffer(err) {
