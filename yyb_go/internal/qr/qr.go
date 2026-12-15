@@ -31,8 +31,10 @@ const (
 	longPollBase     = "https://long.open.weixin.qq.com/connect/l/qrconnect"
 
 	// 腾讯自 2026-12-11 起在 pcyyb_oauth 回调上校验应用宝客户端 UA、Referer
-	// 以及 guid / qimei36 Cookie；自 2026-12-14 起还要求 guid 已在应用宝设备网关登记，
-	// 否则回调返回 403 且不下发登录 Cookie。UA 与官方客户端（CefView）保持一致。
+	// 以及 guid / qimei36 Cookie；自 2026-12-14 起还要求 guid 已在应用宝设备网关登记；
+	// 2026-12-15（YYB-Go-Enhanced issue #202）起进一步要求该 guid 的 subscribe
+	// 长连接在回调期间仍在线，否则回调返回 403 且不下发登录 Cookie。
+	// UA 与官方客户端（CefView）保持一致。
 	appstoreUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0 CefView/1.0 (Windows; en-us) YYBAppClient/5.10.7600.6722 Safari/537.36"
 	appstoreReferer   = "https://open.weixin.qq.com/"
 
@@ -102,12 +104,36 @@ type Session struct {
 	Status             string
 	Error              string
 	authError          error
-	mu                 sync.Mutex
-	pollMu             sync.Mutex
-	confirmMu          sync.Mutex
+	// deviceLink 为应用宝渠道的设备登记长连接，必须存活到 pcyyb_oauth 回调完成；
+	// 由 Session.Close 在会话结束时释放。
+	deviceLink *appstoreDeviceLink
+	mu        sync.Mutex
+	pollMu    sync.Mutex
+	confirmMu sync.Mutex
 }
 
 func (s *Session) Age() time.Duration { return time.Since(s.CreatedAt) }
+
+// Close 释放会话持有的后台资源（应用宝设备登记长连接），幂等。
+// 会话被丢弃（过期 / 取消 / 确认成功 / 清理）时必须调用，否则连接会一直在线。
+func (s *Session) Close() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	link := s.deviceLink
+	s.deviceLink = nil
+	s.mu.Unlock()
+	link.Close()
+}
+
+// DeviceLinkAlive 报告应用宝设备登记长连接是否在线（非应用宝会话恒为 false）。
+func (s *Session) DeviceLinkAlive() bool {
+	s.mu.Lock()
+	link := s.deviceLink
+	s.mu.Unlock()
+	return link.Alive()
+}
 
 func (s *Session) LockConfirm()   { s.confirmMu.Lock() }
 func (s *Session) UnlockConfirm() { s.confirmMu.Unlock() }
@@ -181,6 +207,8 @@ func (c *Client) GetQRCodeImageForProductWithDevice(ctx context.Context, product
 	}
 	data, err := c.FetchQRCodeImage(ctx, sess)
 	if err != nil {
+		// 会话尚未交给调用方，这里必须释放其持有的设备长连接。
+		sess.Close()
 		return ImageResult{}, err
 	}
 	return ImageResult{Session: sess, ImageBytes: data}, nil
@@ -211,6 +239,7 @@ func (c *Client) CreateSessionForProductWithDevice(ctx context.Context, product,
 	}
 	jar, err := cookiejar.New(nil)
 	if err != nil {
+		device.Link.Close()
 		return nil, err
 	}
 	hc := &http.Client{Timeout: c.timeout, Jar: jar}
@@ -239,14 +268,16 @@ func (c *Client) CreateSessionForProductWithDevice(ctx context.Context, product,
 			"self_redirect": {"true"},
 		}.Encode()
 	default: // "appstore"
-		// 设备 guid 必须已在应用宝网关登记（见 appstore_device.go），同时作为 OAuth state，
-		// 回调时以 Cookie guid=<state> 一并提交；qimei36 为 36 位十六进制设备指纹。
+		// 设备 guid 必须已在应用宝网关登记且长连接在线（见 appstore_device.go），
+		// 同时作为 OAuth state，回调时以 Cookie guid=<state> 一并提交；
+		// qimei36 为 36 位十六进制设备指纹，与登记帧使用同一值。
 		state = device.GUID
 		clientGUID = device.GUID
 		qimei36 = device.Qimei36
 		if qimei36 == "" {
 			qimei36, err = randomHex(18)
 			if err != nil {
+				device.Link.Close()
 				return nil, err
 			}
 		}
@@ -264,21 +295,25 @@ func (c *Client) CreateSessionForProductWithDevice(ctx context.Context, product,
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, oauth, nil)
 	if err != nil {
+		device.Link.Close()
 		return nil, err
 	}
 	req.Header.Set("User-Agent", ua)
 	resp, err := hc.Do(req)
 	if err != nil {
+		device.Link.Close()
 		return nil, err
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	m := uuidRE.FindStringSubmatch(string(body))
 	if len(m) < 2 {
+		device.Link.Close()
 		return nil, fmt.Errorf("failed to parse WeChat QR uuid")
 	}
 	id, err := randomHex(16)
 	if err != nil {
+		device.Link.Close()
 		return nil, err
 	}
 	wxuuid := m[1]
@@ -294,6 +329,8 @@ func (c *Client) CreateSessionForProductWithDevice(ctx context.Context, product,
 		HTTPClient: hc,
 		Jar:        jar,
 		Status:     "pending",
+
+		deviceLink: device.Link,
 	}, nil
 }
 
@@ -479,8 +516,13 @@ func (e *AppstoreCallbackError) Error() string {
 // exchangeAppstore 用一次性 code 调 pcyyb_oauth 换取 openid / accesstoken Cookie。
 // 腾讯在 2026-12-11 后要求请求携带应用宝客户端 UA、Referer，
 // 以及与本次授权会话绑定的 guid（= state）与 qimei36 Cookie；guid 还必须已在
-// 应用宝设备网关登记，否则回调返回 403。换票成功后把设备标识写入凭据以便持久化。
+// 应用宝设备网关登记，且其 subscribe 长连接在回调时刻仍在线，否则回调返回 403。
+// 换票成功后把设备标识写入凭据以便持久化。
 func exchangeAppstore(ctx context.Context, sess *Session) (protocol.LoginBufferCredentials, error) {
+	// 调用方（GetLoginBuffer）已持有 sess.mu，这里直接读取 deviceLink，不可再加锁。
+	if err := sess.deviceLink.Ensure(ctx); err != nil {
+		return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{Reason: "应用宝设备登记连接不可用: " + err.Error()}
+	}
 	guid := strings.TrimSpace(sess.ClientGUID)
 	if guid == "" {
 		guid = strings.TrimSpace(sess.State)
@@ -521,9 +563,12 @@ func exchangeAppstore(ctx context.Context, sess *Session) (protocol.LoginBufferC
 		redirected := resp.Request != nil && resp.Request.Response != nil
 		reason := "上游返回异常状态"
 		if resp.StatusCode == http.StatusForbidden {
-			reason = "回调请求被拒绝（设备标识无效或未登记），账号未保存"
+			reason = "回调被拒绝：设备 subscribe 长连接不在线或 guid 未登记，账号未保存"
 			if redirected {
-				reason = "回调跳转后的请求被拒绝，账号未保存"
+				reason = "回调跳转后的请求被拒绝（设备登记连接不在线），账号未保存"
+			}
+			if linkErr := sess.deviceLink.Err(); linkErr != nil {
+				log.Printf("[OAuth回调] HTTP 403，设备登记连接状态: %v", linkErr)
 			}
 		}
 		return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{
