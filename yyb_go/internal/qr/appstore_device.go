@@ -279,7 +279,7 @@ func wsHandshake(conn net.Conn, u *url.URL, timeout time.Duration) error {
 		return fmt.Errorf("发送握手失败: %w", err)
 	}
 
-	conn.SetReadDeadline(time.Now().Add(timeout))
+	_ = conn.SetReadDeadline(time.Now().Add(timeout))
 	br := bufio.NewReader(conn)
 	var respHead []byte
 	for {
@@ -340,7 +340,7 @@ func wsSendText(conn net.Conn, payload string, timeout time.Duration) error {
 	}
 	frame = append(frame, body...)
 
-	conn.SetWriteDeadline(time.Now().Add(timeout))
+	_ = conn.SetWriteDeadline(time.Now().Add(timeout))
 	if _, err := conn.Write(frame); err != nil {
 		return fmt.Errorf("发送心跳帧失败: %w", err)
 	}
