@@ -38,11 +38,18 @@ import (
 //
 //	{"guid": "<32位hex>", "type": 1, "qimei36": "<36位hex>"}
 //
-// 网关返回 {"Ret":0,"Msg":"ok"} 表示设备登记完成。
+// 网关返回 {"Ret":0,"Msg":"ok"} 表示设备登记完成。仅有登记帧还不够：
+// 2026-12-15 起网关还要求连接紧接着发送带 {"guid":..., "type":2} 载荷的
+// WebSocket Ping 心跳和一帧 type=5 设备属性上报，并以 Pong 应答确认在线
+// （YYB-Go-Enhanced v0.3.23 的订阅通道即如此实现）。只发登记帧、或只发空载荷
+// Ping 的连接在网关侧不算"在线设备"，pcyyb_oauth 回调仍返回 403。
+// qimei36 也必须是真实设备指纹（固定值，可用 YYB_APPSTORE_QIMEI36 覆盖），
+// 随机生成的 36 位 hex 过不了 2026-12-14 后的校验；guid 则每账号独立生成。
 //
-// 因此本文件不再"发一帧即断开"，而是维护一条与扫码会话同生命周期的长连接
-// （appstoreDeviceLink）：创建二维码前登记并保活，pcyyb_oauth 回调前确认在线
-// （必要时重连），会话结束（确认成功 / 过期 / 取消 / 清理）时关闭。
+// 因此本文件维护一条与扫码会话同生命周期的长连接（appstoreDeviceLink）：
+// 创建二维码前完成登记 + 心跳 + 属性上报并等到 Pong 才放行，周期保活重复
+// 心跳帧，pcyyb_oauth 回调前再做一次带 Pong 验证的在线确认（失败则同
+// guid 重连重登记），会话结束（确认成功 / 过期 / 取消 / 清理）时关闭。
 
 const (
 	appstoreSubscribeURL       = "wss://yybadaccessuse.3g.qq.com/pcyyb/subscribe"
@@ -51,6 +58,13 @@ const (
 	appstoreLinkReadTimeout    = 90 * time.Second
 	websocketGUID              = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 	appstoreSubscribeFrameType = 1
+	appstoreHeartbeatFrameType = 2
+	appstoreAttributeFrameType = 5
+
+	// defaultAppstoreQimei36 为应用宝渠道统一使用的真实设备 qimei36。
+	// 随机生成的 qimei36 已被网关拒绝（回调 403）；如需更换，设置环境变量
+	// YYB_APPSTORE_QIMEI36 为另一个真实的 36 位 hex 设备指纹。
+	defaultAppstoreQimei36 = "40c13e04ccc4ffd286e095a9300015718618"
 )
 
 // WebSocket 帧类型（RFC 6455）。
@@ -123,9 +137,22 @@ func newAppstoreGUID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-// newAppstoreQimei36 生成 36 位十六进制设备指纹。
-func newAppstoreQimei36() (string, error) {
-	return randomHex(18)
+// appstoreQimei36 返回应用宝渠道统一使用的设备 qimei36：优先取环境变量
+// YYB_APPSTORE_QIMEI36（须为 36 位 hex），否则用内置真实设备指纹。
+// 登记帧、type=5 属性帧与回调 Cookie 必须使用同一个值。
+func appstoreQimei36() string {
+	if v := normalizeAppstoreQimei36(os.Getenv("YYB_APPSTORE_QIMEI36")); v != "" {
+		return v
+	}
+	return defaultAppstoreQimei36
+}
+
+// shortGUID 输出 guid 前缀用于诊断日志，避免完整设备标识落入日志。
+func shortGUID(guid string) string {
+	if len(guid) > 8 {
+		return guid[:8] + "…"
+	}
+	return guid
 }
 
 // resolveAppstoreDevice 为当前会话分配或复用已登记的设备 guid，并保证：
@@ -150,14 +177,11 @@ func resolveAppstoreDevice(ctx context.Context, boundGUID, boundQimei string, op
 		}
 		guid = g
 	}
-	qimei36 := normalizeAppstoreQimei36(boundQimei)
-	if qimei36 == "" {
-		q, err := newAppstoreQimei36()
-		if err != nil {
-			return appstoreDevice{}, fmt.Errorf("生成设备 qimei36 失败: %w", err)
-		}
-		qimei36 = q
-	}
+	// qimei36 不再随机生成、也不复用账号库里存的旧随机值：统一使用真实
+	// 设备指纹（见 appstoreQimei36）。boundQimei 仅保留参数兼容，不再生效；
+	// 重扫成功后新值会随凭据落库，覆盖旧的随机值。
+	_ = boundQimei
+	qimei36 := appstoreQimei36()
 	if offline {
 		return appstoreDevice{GUID: guid, Qimei36: qimei36}, nil
 	}
@@ -216,19 +240,28 @@ type appstoreLinkConn struct {
 	conn     net.Conn
 	br       *bufio.Reader
 	opts     appstoreDialOptions
+	guid     string
+	qimei36  string
 	writeMu  sync.Mutex
 	dead     chan struct{}
 	deadOnce sync.Once
 	err      error
+	// pongCh 由 readLoop 在收到网关 Pong 时信号，供 Verify 等待心跳应答。
+	pongCh chan struct{}
 }
 
-// establishAppstoreLinkConn 完成拨号、握手、发送登记帧并等待 ack，但不启动保活协程。
+// establishAppstoreLinkConn 完成拨号、握手、发送登记帧并等待 ack，再发送
+// type=2 心跳 Ping + type=5 设备属性帧并等到网关 Pong，才算登记在线。
+// 任一步失败都关闭连接并报错，调用方不得在未确认在线时生成二维码或发回调。
 // ctx 仅约束建立阶段，连接的存活不绑定 ctx。
 func establishAppstoreLinkConn(ctx context.Context, guid, qimei36 string, opts appstoreDialOptions) (*appstoreLinkConn, error) {
 	c, err := dialAppstoreSubscribeLink(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
+	c.guid = guid
+	c.qimei36 = qimei36
+	c.pongCh = make(chan struct{}, 1)
 	if err := c.sendSubscribeFrame(guid, qimei36); err != nil {
 		c.close(err)
 		return nil, err
@@ -237,6 +270,15 @@ func establishAppstoreLinkConn(ctx context.Context, guid, qimei36 string, opts a
 		c.close(err)
 		return nil, err
 	}
+	if err := c.sendHeartbeat(); err != nil {
+		c.close(err)
+		return nil, fmt.Errorf("发送设备心跳帧失败: %w", err)
+	}
+	if err := c.waitPongSync(); err != nil {
+		c.close(err)
+		return nil, err
+	}
+	log.Printf("[appstore] subscribe 设备已在线 guid=%s（登记 ack + 心跳 Pong）", shortGUID(guid))
 	return c, nil
 }
 
@@ -309,23 +351,18 @@ func (l *appstoreDeviceLink) Err() error {
 	}
 }
 
-// Ensure 确保登记连接在线：若已断开则用同一 guid / qimei36 重连并重新登记。
-// 必须在发起 pcyyb_oauth 回调前调用，否则回调会被网关以 403 拒绝。
+// Ensure 确保登记连接在线，语义同 Verify（保留旧名供既有调用方使用）。
 func (l *appstoreDeviceLink) Ensure(ctx context.Context) error {
+	return l.Verify(ctx)
+}
+
+// Verify 在发起 pcyyb_oauth 回调前真正确认登记连接在线：向网关发一轮
+// type=2 心跳 + type=5 属性帧并等待 Pong。本地 Alive 只看 dead channel，
+// 识别不了 NAT/代理半开；若只查 Alive 就发回调，半开连接会让一次性
+// OAuth code 被 403 吃掉且无法重试。验证失败时用同一 guid / qimei36
+// 重连并重新走完登记 + 心跳门槛，再返回成功。
+func (l *appstoreDeviceLink) Verify(ctx context.Context) error {
 	if l == nil {
-		return nil
-	}
-	select {
-	case <-l.closed:
-		return errAppstoreLinkClosed
-	default:
-	}
-	if l.Alive() {
-		return nil
-	}
-	l.reopenMu.Lock()
-	defer l.reopenMu.Unlock()
-	if l.Alive() {
 		return nil
 	}
 	select {
@@ -335,6 +372,20 @@ func (l *appstoreDeviceLink) Ensure(ctx context.Context) error {
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	l.reopenMu.Lock()
+	defer l.reopenMu.Unlock()
+	select {
+	case <-l.closed:
+		return errAppstoreLinkClosed
+	default:
+	}
+	if l.Alive() {
+		if err := l.pingAndWaitPong(ctx); err == nil {
+			return nil
+		} else {
+			log.Printf("[appstore] 回调前心跳验证失败 guid=%s: %v，尝试重连重登记", shortGUID(l.guid), err)
+		}
 	}
 	nc, err := establishAppstoreLinkConn(ctx, l.guid, l.qimei36, l.opts)
 	if err != nil {
@@ -351,6 +402,43 @@ func (l *appstoreDeviceLink) Ensure(ctx context.Context) error {
 		old.close(errAppstoreLinkClosed)
 	}
 	return nil
+}
+
+// pingAndWaitPong 在当前连接上发一轮心跳并等待 readLoop 信号的 Pong。
+func (l *appstoreDeviceLink) pingAndWaitPong(ctx context.Context) error {
+	l.mu.Lock()
+	cur := l.cur
+	l.mu.Unlock()
+	if cur == nil || cur.conn == nil || cur.pongCh == nil {
+		return errAppstoreLinkClosed
+	}
+	// 清空可能滞留的旧 Pong 信号，确保等的是本轮心跳应答。
+	select {
+	case <-cur.pongCh:
+	default:
+	}
+	if err := cur.sendHeartbeat(); err != nil {
+		return err
+	}
+	timeout := l.opts.Timeout
+	if timeout <= 0 || timeout > appstoreRegisterTimeout {
+		timeout = appstoreRegisterTimeout
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-cur.pongCh:
+		return nil
+	case <-cur.dead:
+		if cur.err != nil {
+			return cur.err
+		}
+		return errAppstoreLinkClosed
+	case <-timer.C:
+		return errors.New("等待 subscribe 心跳 Pong 超时")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Close 关闭登记连接；幂等。会话结束（确认成功 / 过期 / 取消 / 清理）时必须调用，
@@ -400,9 +488,130 @@ func (c *appstoreLinkConn) sendSubscribeFrame(guid, qimei36 string) error {
 	return nil
 }
 
-// subscribeAck 是网关对登记帧的应答。
+// sendHeartbeat 发送一轮设备心跳：带 {"guid":..., "type":2} 载荷的
+// WebSocket Ping，紧跟一帧 type=5 设备属性上报。空载荷 Ping 不被网关
+// 计为设备心跳，不能替代。
+func (c *appstoreLinkConn) sendHeartbeat() error {
+	if c == nil || c.conn == nil {
+		return errAppstoreLinkClosed
+	}
+	pingPayload, err := json.Marshal(map[string]any{
+		"guid": c.guid,
+		"type": appstoreHeartbeatFrameType,
+	})
+	if err != nil {
+		return err
+	}
+	if err := c.writeFrame(wsOpcodePing, pingPayload); err != nil {
+		return err
+	}
+	attr := appstoreAttributePayload(c.guid, c.qimei36, time.Now())
+	if attr != "" {
+		if err := c.writeFrame(wsOpcodeText, []byte(attr)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// waitPongSync 在 readLoop 启动前同步等待网关对心跳 Ping 的 Pong；
+// 期间收到的 ack/推送文本帧跳过，网关 Ping 正常应答。
+func (c *appstoreLinkConn) waitPongSync() error {
+	timeout := c.opts.Timeout
+	if timeout <= 0 || timeout > appstoreRegisterTimeout {
+		timeout = appstoreRegisterTimeout
+	}
+	deadline := time.Now().Add(timeout)
+	for i := 0; i < 16; i++ {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return errors.New("等待 subscribe 心跳 Pong 超时")
+		}
+		_ = c.conn.SetReadDeadline(time.Now().Add(remaining))
+		op, payload, err := wsReadFrame(c.br)
+		if err != nil {
+			return fmt.Errorf("等待 subscribe 心跳 Pong 失败: %w", err)
+		}
+		switch op {
+		case wsOpcodePong:
+			_ = c.conn.SetReadDeadline(time.Time{})
+			return nil
+		case wsOpcodePing:
+			if err := c.writeFrame(wsOpcodePong, payload); err != nil {
+				return fmt.Errorf("应答 subscribe ping 失败: %w", err)
+			}
+		case wsOpcodeClose:
+			return errors.New("subscribe 网关在心跳阶段关闭了连接")
+		default:
+			// 登记/属性 ack 或网关推送，继续等 Pong。
+		}
+	}
+	return errors.New("subscribe 心跳应答帧数超出预期")
+}
+
+// appstoreAttributePayload 构造 type=5 设备属性上报帧，字段与官方
+// 应用宝客户端（5.10.7600.6722）保持一致，guid/qimei 与登记帧相同。
+func appstoreAttributePayload(guid, qimei string, now time.Time) string {
+	ts := now.Unix()
+	if ts <= 0 {
+		ts = time.Now().Unix()
+	}
+	payload := map[string]any{
+		"attr": map[string]any{
+			"env_info": map[string]any{
+				"abox_version":             "5.10.1399.1196",
+				"androws_version":          "5.10.7600.6722",
+				"architecture":             "x64",
+				"architecture_machine":     "x64",
+				"client_type":              0,
+				"cpu_core_number":          8,
+				"cpu_model":                "Intel(R) Core(TM) i7 CPU",
+				"cpu_vendor":               "GenuineIntel",
+				"directx_version":          "",
+				"graphics_model":           "",
+				"graphics_vendor":          "",
+				"guid":                     guid,
+				"hyperv_env_state":         0,
+				"hyperv_fix_reboot_state":  -2,
+				"hyperv_state":             0,
+				"image_version":            "5.10.7600.2878",
+				"is_auto_pre_download":     1,
+				"is_open_market":           1,
+				"is_support_hyperv":        1,
+				"locale":                   "zh-CN",
+				"login_openid":             "",
+				"login_type":               "",
+				"main_version":             "5.10.76.60",
+				"max_disk_size":            0,
+				"media_channel":            "2100100012",
+				"oem_type":                 0,
+				"physical_cpu_core_number": 8,
+				"physical_memory":          16,
+				"qimei":                    qimei,
+				"region":                   "CN",
+				"system_version":           "10.0.26300",
+				"vt_state":                 1,
+				"yyb_install_time":         ts,
+				"yyb_open_time":            ts,
+			},
+			"ext_info":            map[string]any{"cmd_attr": `{"window_status":"1"}`},
+			"installed_game_list": []any{},
+			"running_game_list":   []any{},
+		},
+		"guid": guid,
+		"type": appstoreAttributeFrameType,
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+// subscribeAck 是网关对登记帧的应答。Ret 用指针区分"字段缺失的推送帧"
+// 与"Ret=0 的真 ack"，避免把任意文本帧误判为登记成功。
 type subscribeAck struct {
-	Ret int    `json:"Ret"`
+	Ret *int   `json:"Ret"`
 	Msg string `json:"Msg"`
 }
 
@@ -439,12 +648,14 @@ func (c *appstoreLinkConn) waitAck(guid string) error {
 			return errors.New("subscribe 网关在登记阶段关闭了连接")
 		case wsOpcodeText, wsOpcodeBinary:
 			var ack subscribeAck
-			if err := json.Unmarshal(payload, &ack); err != nil {
-				return fmt.Errorf("subscribe 登记应答格式异常: %w", err)
+			if err := json.Unmarshal(payload, &ack); err != nil || ack.Ret == nil {
+				// 非登记 ack 的网关推送，继续等待真正的 ack。
+				continue
 			}
-			if ack.Ret != 0 {
-				return fmt.Errorf("subscribe 登记被拒绝: Ret=%d Msg=%s", ack.Ret, ack.Msg)
+			if *ack.Ret != 0 {
+				return fmt.Errorf("subscribe 登记被拒绝: Ret=%d Msg=%s", *ack.Ret, ack.Msg)
 			}
+			log.Printf("[appstore] subscribe 登记 ack guid=%s Ret=0 Msg=%s", shortGUID(guid), ack.Msg)
 			_ = c.conn.SetReadDeadline(time.Time{})
 			return nil
 		}
@@ -471,13 +682,20 @@ func (c *appstoreLinkConn) readLoop() {
 			_ = c.writeFrame(wsOpcodeClose, nil)
 			c.close(errAppstoreLinkClosed)
 			return
-		case wsOpcodePong, wsOpcodeText, wsOpcodeBinary:
-			// 保活应答或网关业务通知，当前无需处理。
+		case wsOpcodePong:
+			// 心跳应答：信号给 Verify 的等待方（无等待方时丢弃即可）。
+			select {
+			case c.pongCh <- struct{}{}:
+			default:
+			}
+		case wsOpcodeText, wsOpcodeBinary:
+			// 属性 ack 或网关业务通知，当前无需处理。
 		}
 	}
 }
 
-// pingLoop 周期性发送 WebSocket ping 维持 NAT / 网关侧连接活性。
+// pingLoop 周期性发送 type=2 心跳 Ping + type=5 属性帧，维持网关侧
+// 设备在线状态（空载荷 Ping 不计为设备心跳）。
 func (c *appstoreLinkConn) pingLoop() {
 	ticker := time.NewTicker(appstoreLinkPingInterval)
 	defer ticker.Stop()
@@ -486,8 +704,8 @@ func (c *appstoreLinkConn) pingLoop() {
 		case <-c.dead:
 			return
 		case <-ticker.C:
-			if err := c.writeFrame(wsOpcodePing, nil); err != nil {
-				c.close(fmt.Errorf("subscribe 保活 ping 失败: %w", err))
+			if err := c.sendHeartbeat(); err != nil {
+				c.close(fmt.Errorf("subscribe 保活心跳失败: %w", err))
 				return
 			}
 		}
