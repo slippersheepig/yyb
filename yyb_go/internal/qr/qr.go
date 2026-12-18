@@ -550,7 +550,7 @@ func exchangeAppstore(ctx context.Context, sess *Session) (protocol.LoginBufferC
 	req.AddCookie(&http.Cookie{Name: "guid", Value: guid})
 	req.AddCookie(&http.Cookie{Name: "qimei36", Value: qimei36})
 	trace := &httptrace.ClientTrace{
-		GotConnInfo: func(info httptrace.GotConnInfo) {
+		GotConn: func(info httptrace.GotConnInfo) {
 			if info.Conn != nil {
 				log.Printf("[OAuth回调] guid=%s 连接 local=%s remote=%s reused=%v",
 					shortGUID(guid), info.Conn.LocalAddr(), info.Conn.RemoteAddr(), info.Reused)
