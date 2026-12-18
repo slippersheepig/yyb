@@ -213,6 +213,19 @@ func NewLoginBufferClient(timeout time.Duration) *LoginBufferClient {
 	}
 }
 
+// NewLoginBufferClientWithHTTPClient 使用调用方提供的 HTTP 客户端
+// （例如与 subscribe 长连接、OAuth 回调共用同一代理出口的 Transport），
+// 避免 login_buffer / refresh 请求与设备登记走不同出口 IP 被网关拒绝。
+func NewLoginBufferClientWithHTTPClient(httpClient *http.Client, timeout time.Duration) *LoginBufferClient {
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: timeout}
+	}
+	return &LoginBufferClient{
+		httpClient: httpClient,
+		timeout:    timeout,
+	}
+}
+
 func (c *LoginBufferClient) FetchLoginBuffer(ctx context.Context, creds LoginBufferCredentials) (string, error) {
 	if creds.EffectiveProvider() == "pcmgr" {
 		return pcmgr.FetchBuffer(ctx, c.httpClient, creds.PCMgr)
