@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -138,6 +139,16 @@ func (s *Session) DeviceLinkAlive() bool {
 func (s *Session) LockConfirm()   { s.confirmMu.Lock() }
 func (s *Session) UnlockConfirm() { s.confirmMu.Unlock() }
 
+// TryLockConfirm 非阻塞尝试占用确认锁。会话清理（prune/drop/同 guid
+// 顶替）用它判断该会话是否正在 confirm：正在确认时不得 Close 其设备
+// 长连接，否则回调途中连接被关、必然 403。
+func (s *Session) TryLockConfirm() bool {
+	if s == nil {
+		return false
+	}
+	return s.confirmMu.TryLock()
+}
+
 func (s *Session) GetConfirmedAccountID() int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -164,23 +175,65 @@ type PollResult struct {
 
 type Client struct {
 	timeout      time.Duration
+	proxyValue   string
 	loginBuffers *protocol.LoginBufferClient
 	// offlineMint 仅用于测试：跳过设备网关登记，直接生成 guid。
 	offlineMint bool
 }
 
 func NewClient(timeout time.Duration) *Client {
-	return &Client{
-		timeout:      timeout,
-		loginBuffers: protocol.NewLoginBufferClient(timeout),
+	return NewClientWithProxy(timeout, "")
+}
+
+// NewClientWithProxy 构造带出网代理的扫码客户端。proxyValue 格式与
+// protocol 池一致（socks5://host:port 或 http-connect://host:port）。
+// subscribe 长连接、OAuth 回调与 login_buffer 请求共用同一代理出口：
+// 网关把 guid 登记与源 IP 绑定时，出口不一致会直接导致回调 403，
+// 因此三条链路绝不能各走各的代理/直连。
+func NewClientWithProxy(timeout time.Duration, proxyValue string) *Client {
+	c := &Client{
+		timeout:    timeout,
+		proxyValue: strings.TrimSpace(proxyValue),
 	}
+	c.loginBuffers = protocol.NewLoginBufferClientWithHTTPClient(
+		&http.Client{Timeout: timeout, Transport: c.httpTransport()}, timeout)
+	return c
 }
 
 func (c *Client) dialOptions() appstoreDialOptions {
 	if c == nil {
 		return appstoreDialOptions{}
 	}
-	return appstoreDialOptions{Timeout: c.timeout}
+	return appstoreDialOptions{ProxyValue: c.proxyValue, Timeout: c.timeout}
+}
+
+// httpTransport 返回与 subscribe 长连接同出口的 HTTP Transport。
+// 未配置代理时返回 nil（走 DefaultTransport 的环境变量代理，与
+// subscribe 的环境变量解析保持一致）；配置了代理时禁用环境变量代理，
+// 拨号统一经 protocol.DialTCP 走该代理。
+func (c *Client) httpTransport() http.RoundTripper {
+	if c == nil || c.proxyValue == "" {
+		return nil
+	}
+	proxyValue := c.proxyValue
+	timeout := c.timeout
+	return &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, portText, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			port, err := strconv.Atoi(portText)
+			if err != nil {
+				return nil, err
+			}
+			return protocol.DialTCP(ctx, host, port, timeout, proxyValue, false)
+		},
+		ForceAttemptHTTP2:     true,
+		TLSHandshakeTimeout:   timeout,
+		ResponseHeaderTimeout: timeout,
+	}
 }
 
 func (c *Client) resolveDevice(ctx context.Context, boundGUID, boundQimei string, ensureRegistered bool) (appstoreDevice, error) {
@@ -242,7 +295,7 @@ func (c *Client) CreateSessionForProductWithDevice(ctx context.Context, product,
 		device.Link.Close()
 		return nil, err
 	}
-	hc := &http.Client{Timeout: c.timeout, Jar: jar}
+	hc := &http.Client{Timeout: c.timeout, Jar: jar, Transport: c.httpTransport()}
 
 	var (
 		state      string
@@ -275,11 +328,8 @@ func (c *Client) CreateSessionForProductWithDevice(ctx context.Context, product,
 		clientGUID = device.GUID
 		qimei36 = device.Qimei36
 		if qimei36 == "" {
-			qimei36, err = randomHex(18)
-			if err != nil {
-				device.Link.Close()
-				return nil, err
-			}
+			// 与登记帧一致的真实设备指纹，绝不随机生成。
+			qimei36 = appstoreQimei36()
 		}
 		ua = appstoreUserAgent
 		oauth = "https://open.weixin.qq.com/connect/qrconnect?" + url.Values{
@@ -520,7 +570,9 @@ func (e *AppstoreCallbackError) Error() string {
 // 换票成功后把设备标识写入凭据以便持久化。
 func exchangeAppstore(ctx context.Context, sess *Session) (protocol.LoginBufferCredentials, error) {
 	// 调用方（GetLoginBuffer）已持有 sess.mu，这里直接读取 deviceLink，不可再加锁。
-	if err := sess.deviceLink.Ensure(ctx); err != nil {
+	// 回调前必须做带 Pong 的在线验证（Verify），不能只看本地 Alive：
+	// 半开连接会让一次性 code 被 403 吃掉。验证失败时不消费 code。
+	if err := sess.deviceLink.Verify(ctx); err != nil {
 		return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{Reason: "应用宝设备登记连接不可用: " + err.Error()}
 	}
 	guid := strings.TrimSpace(sess.ClientGUID)
@@ -533,11 +585,7 @@ func exchangeAppstore(ctx context.Context, sess *Session) (protocol.LoginBufferC
 	sess.ClientGUID, sess.State = guid, guid
 	qimei36 := strings.TrimSpace(sess.Qimei36)
 	if qimei36 == "" {
-		var err error
-		qimei36, err = randomHex(18)
-		if err != nil {
-			return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{Reason: "无法生成设备标识"}
-		}
+		qimei36 = appstoreQimei36()
 		sess.Qimei36 = qimei36
 	}
 	cb := callbackURL + "?" + url.Values{
@@ -557,9 +605,13 @@ func exchangeAppstore(ctx context.Context, sess *Session) (protocol.LoginBufferC
 	if err != nil {
 		return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{Reason: "网络请求中断，授权结果未知"}
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
 	_ = resp.Body.Close()
+	log.Printf("[OAuth回调] guid=%s 回调响应 HTTP %d", shortGUID(guid), resp.StatusCode)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// 响应体是区分"未登记 / 出口不一致 / 其他风控"的关键证据，必须落日志
+		// （不含 code，回调 URL 不打印）。
+		log.Printf("[OAuth回调] guid=%s 失败响应体: %s", shortGUID(guid), strings.TrimSpace(string(body)))
 		redirected := resp.Request != nil && resp.Request.Response != nil
 		reason := "上游返回异常状态"
 		if resp.StatusCode == http.StatusForbidden {
@@ -569,6 +621,8 @@ func exchangeAppstore(ctx context.Context, sess *Session) (protocol.LoginBufferC
 			}
 			if linkErr := sess.deviceLink.Err(); linkErr != nil {
 				log.Printf("[OAuth回调] HTTP 403，设备登记连接状态: %v", linkErr)
+			} else {
+				log.Printf("[OAuth回调] HTTP 403 但本地连接心跳验证刚通过，优先排查登记/回调出口 IP 不一致或 qimei36 非真实设备指纹")
 			}
 		}
 		return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{
