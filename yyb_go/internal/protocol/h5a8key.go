@@ -307,15 +307,15 @@ func (p *Pool) getH5CodeViaA8Key(ctx context.Context, st WmpfSession, appID, aut
 	}
 	_, reply, err := p.sendEnvelope(ctx, st, envelope)
 	if err != nil {
-		return nil, err
+		return nil, wrapH5SendResult(err)
 	}
 	ticketedURL, err := parseA8KeyResponse(reply)
 	if err != nil {
-		return nil, err
+		return nil, &H5AuthorizationAttemptError{Cause: err}
 	}
 	code, err := executeA8KeyWebAuthorize(ctx, ticketedURL, callback, scope, state)
 	if err != nil {
-		return nil, err
+		return nil, &H5AuthorizationAttemptError{Cause: err}
 	}
 	log.Printf("[pool] H5 OAuth succeeded via A8Key(5112) app=%s scope=%s", appID, scope)
 	return map[string]any{

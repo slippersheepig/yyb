@@ -26,6 +26,17 @@ func (e *ShortlinkRejectedError) Error() string {
 	return fmt.Sprintf("shortlink_%s rejected: code=%d", e.Stage, e.Code)
 }
 
+// ShortlinkUnsentError marks a failure that happened before the request bytes
+// were written to any ShortLink target (DNS/TCP/proxy dial failure or a local
+// build error). Nothing reached WeChat, so the caller may still retry the
+// operation on another egress or after a session repair.
+// Backport of the upstream distinction between dial failures and post-send
+// failures (v0.3.1 "H5 隐式重放" / v0.3.13).
+type ShortlinkUnsentError struct{ Cause error }
+
+func (e *ShortlinkUnsentError) Error() string { return e.Cause.Error() }
+func (e *ShortlinkUnsentError) Unwrap() error { return e.Cause }
+
 var (
 	type8Prefix = []byte{0x00, 0x00, 0x00, 0x10, 0x08, 0x00, 0x00, 0x00, 0x0b, 0x01, 0x00, 0x00, 0x00, 0x06, 0x00, 0x12}
 	earlyAlert  = []byte{0x00, 0x00, 0x00, 0x03, 0x00, 0x01, 0x01}
@@ -87,6 +98,11 @@ func httpPost(path, host string, body []byte) []byte {
 
 func send0RTT(ctx context.Context, targets []Target, entry pskEntry, recvKey, envelope []byte, timeout time.Duration, tcpProxy string, fallbackDirect bool) ([]byte, []byte, error) {
 	var last error
+	// sent records whether the envelope was written to at least one target.
+	// Once it was, WeChat may have processed the request (an H5 OAuth
+	// confirmation can issue a one-time code), so the final error must NOT
+	// be classified as "unsent" even if the last target failed before dialing.
+	sent := false
 	for _, t := range targets {
 		code, resp, err := send0RTTRaw(ctx, t, entry, recvKey, envelope, timeout, tcpProxy, fallbackDirect)
 		if err == nil && (len(code) > 0 || len(resp) > 0) {
@@ -98,15 +114,23 @@ func send0RTT(ctx context.Context, targets []Target, entry pskEntry, recvKey, en
 				// Authenticated ShortLink rejection (e.g. -14) must not be replayed across nodes.
 				return nil, nil, err
 			}
+			var unsent *ShortlinkUnsentError
+			if !errors.As(err, &unsent) {
+				sent = true
+			}
 			last = err
 		} else {
+			sent = true
 			last = fmt.Errorf("ShortLink response did not contain application data")
 		}
 	}
 	if last == nil {
 		last = fmt.Errorf("no ShortLink targets")
 	}
-	return nil, nil, fmt.Errorf("all ShortLink targets failed; last error: %w", last)
+	if sent {
+		return nil, nil, fmt.Errorf("all ShortLink targets failed; last error: %w", last)
+	}
+	return nil, nil, &ShortlinkUnsentError{Cause: fmt.Errorf("all ShortLink targets failed before sending; last error: %w", last)}
 }
 
 func send0RTTRaw(ctx context.Context, target Target, entry pskEntry, recvKey, envelope []byte, timeout time.Duration, tcpProxy string, fallbackDirect bool) ([]byte, []byte, error) {
@@ -118,7 +142,7 @@ func send0RTTRaw(ctx context.Context, target Target, entry pskEntry, recvKey, en
 	req := httpPost(path, "shortcloud.weixin.com", body)
 	conn, err := dialTCP(ctx, target.IP, target.Port, timeout, tcpProxy, fallbackDirect)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, &ShortlinkUnsentError{Cause: err}
 	}
 	defer conn.Close()
 	if timeout > 0 {

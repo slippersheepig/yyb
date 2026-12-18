@@ -147,20 +147,27 @@ func (p *Pool) GetH5Code(ctx context.Context, loginBuffer, appID, redirectURI, s
 		}
 		_, reply, err := p.sendEnvelope(ctx, st, envelope)
 		if err != nil {
-			return nil, err
+			// Only a pre-send dial failure or an authenticated application
+			// rejection (-14, rejected before authorization ran) may be retried by
+			// the generic recovery path. Anything else may already have consumed
+			// the one-time authorization, so it is marked as an attempt and never
+			// replayed (upstream v0.3.1 / v0.3.19, #178).
+			return nil, wrapH5SendResult(err)
 		}
 		code, err := parseH5OAuthResult(reply, callback, resolvedState, 0)
 		if err != nil {
 			var h5Rej *ErrH5OAuthBusinessRejected
 			if h5Mode != "1254" && errors.As(err, &h5Rej) && h5Rej.Depth == 0 {
+				// Explicit business rejection without an issued code: safe to try the
+				// independent A8Key route once (upstream falls back on -12028).
 				log.Printf("[pool] account %d H5 cmd=1254 rejected at outer_transfer (ret=%d), trying A8Key(5112) fallback", accountID, h5Rej.Ret)
 				a8Res, a8Err := p.getH5CodeViaA8Key(ctx, st, appID, authURL, callback, resolvedScope, resolvedState)
 				if a8Err == nil {
 					return a8Res, nil
 				}
-				return nil, fmt.Errorf("%w; a8key fallback: %w", err, a8Err)
+				return nil, &H5AuthorizationAttemptError{Cause: fmt.Errorf("%w; a8key fallback: %w", err, a8Err)}
 			}
-			return nil, err
+			return nil, &H5AuthorizationAttemptError{Cause: err}
 		}
 		return map[string]any{
 			"code":         code,
@@ -368,7 +375,10 @@ func (p *Pool) run(ctx context.Context, loginBuffer string, accountID int64, tcp
 		var h5Rej *ErrH5OAuthBusinessRejected
 		var a8Rej *ErrH5A8KeyBusinessRejected
 		var slRej *ShortlinkRejectedError
-		if opErr == nil || effective == "" || !p.cfg.TCPProxyFallbackDirect || opErr.Error() == "wx.login returned empty code" || errors.As(opErr, &h5Rej) || errors.As(opErr, &a8Rej) || errors.As(opErr, &slRej) {
+		var h5Attempt *H5AuthorizationAttemptError
+		// An H5 authorization that may already have been sent is never replayed on
+		// the direct egress (upstream v0.3.1: "授权发送后不再...删除缓存后切直连...再次发送").
+		if opErr == nil || effective == "" || !p.cfg.TCPProxyFallbackDirect || opErr.Error() == "wx.login returned empty code" || errors.As(opErr, &h5Rej) || errors.As(opErr, &a8Rej) || errors.As(opErr, &slRej) || errors.As(opErr, &h5Attempt) {
 			return res, opErr
 		}
 		_ = p.Invalidate(ctx, accountID, effective)

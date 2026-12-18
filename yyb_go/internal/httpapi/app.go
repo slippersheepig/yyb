@@ -1366,6 +1366,7 @@ func shouldRebuildSession(err error) bool {
 //     30-day LoginKey, then falls back to cmd 20042 (Renew) + 20138 if needed.
 //   - For Appstore (应用宝): first calls FetchLoginBuffer with an unexpired access_token,
 //     then RefreshCredentials (/pc_yyb/pcyyb_refresh_token + check_login) + FetchLoginBuffer.
+//
 // Rotated credentials are always persisted immediately even if FetchLoginBuffer fails.
 func (a *App) tryRefreshLoginBuffer(ctx context.Context, acc *store.WechatAccount) (bool, string) {
 	if acc == nil || acc.Credentials == nil {
@@ -1469,6 +1470,12 @@ func (a *App) invokeWXApp(ctx context.Context, acc *store.WechatAccount, appID s
 	if isLoginBufferExpiredErr(err) {
 		return a.retryWithFreshLoginBuffer(ctx, acc, appID, payload, call, err)
 	}
+	// H5 OAuth（/wx/h5code、/wxapp/getH5Code）：授权请求可能已发出后，
+	// 不再续期 PSK、不消耗 AutoAuth 密钥、不重建会话、不切换出口重放。
+	// 对应上游 v0.3.1「修复 H5 隐式重放」与 v0.3.19（#178）。
+	if protocol.IsH5AuthorizationAttempt(err) {
+		return nil, err
+	}
 	if ctx.Err() != nil {
 		return nil, err
 	}
@@ -1486,7 +1493,7 @@ func (a *App) invokeWXApp(ctx context.Context, acc *store.WechatAccount, appID s
 				_ = a.db.SetAccountStatus(ctx, acc.ID, "alive")
 				return result, nil
 			}
-			if isNonRetryableBizErr(err) {
+			if isNonRetryableBizErr(err) || protocol.IsH5AuthorizationAttempt(err) {
 				return nil, err
 			}
 			if isLoginBufferExpiredErr(err) {
@@ -1509,7 +1516,7 @@ func (a *App) invokeWXApp(ctx context.Context, acc *store.WechatAccount, appID s
 			_ = a.db.SetAccountStatus(ctx, acc.ID, "alive")
 			return result, nil
 		}
-		if isNonRetryableBizErr(err) {
+		if isNonRetryableBizErr(err) || protocol.IsH5AuthorizationAttempt(err) {
 			return nil, err
 		}
 		if isLoginBufferExpiredErr(err) {
@@ -1533,6 +1540,9 @@ func (a *App) invokeWXApp(ctx context.Context, acc *store.WechatAccount, appID s
 		_ = a.db.SetAccountStatus(ctx, acc.ID, "alive")
 		return result, nil
 	}
+	if protocol.IsH5AuthorizationAttempt(err) {
+		return nil, err
+	}
 
 	// 5. 重建时若 login_buffer 被拒绝，先尝试按需刷新 OAuth 凭据与 login_buffer 再判定 expired
 	log.Printf("[invokeWXApp] 账号 %d (%s) 重建会话后依然失败: %v", acc.ID, acc.OpenID, err)
@@ -1540,8 +1550,59 @@ func (a *App) invokeWXApp(ctx context.Context, acc *store.WechatAccount, appID s
 		return a.retryWithFreshLoginBuffer(ctx, acc, appID, payload, call, err, firstDiag, autoAuthDiag)
 	}
 
+	// 5b. 重建会话后仍是已认证的应用层拒绝（如 shortlink_application -14）：
+	//     旧 login_buffer 仍可通过 ManualAuth，却持续被应用层拒绝，若不处理要等
+	//     约 1 小时票据自然过期变成 -10 才会拉新票据（上游 v0.3.11 #167）。
+	//     仅在凭据允许不轮换令牌直接拉取新 login_buffer 时拉一次，验证成功后才持久化。
+	var appRej *protocol.ShortlinkRejectedError
+	if ctx.Err() == nil && errors.As(err, &appRej) {
+		if result, freshErr := a.retryWithFreshLoginBufferOnly(ctx, acc, appID, payload, call); freshErr == nil {
+			return result, nil
+		} else if protocol.IsH5AuthorizationAttempt(freshErr) {
+			return nil, freshErr
+		}
+	}
+
 	// 其它网络超时或短链接波动，不误改账号状态为 expired
 	return nil, err
+}
+
+// retryWithFreshLoginBufferOnly fetches one fresh login_buffer with the already
+// stored credential (no token rotation), rebuilds the session and retries the
+// call once. The replacement buffer is persisted only after the retry succeeds.
+// Backport of the upstream v0.3.11 fix for repeated application-level -14 on a
+// still-loginable ticket (#167).
+func (a *App) retryWithFreshLoginBufferOnly(ctx context.Context, acc *store.WechatAccount, appID string, payload map[string]any, call wxappCall) (map[string]any, error) {
+	if acc == nil || acc.Credentials == nil {
+		return nil, errors.New("no stored credentials")
+	}
+	creds := protocol.CredentialsFromMap(acc.Credentials)
+	if !creds.CanFetchBuffer(2 * time.Minute) {
+		return nil, errors.New("credential cannot fetch login_buffer without renewal")
+	}
+	fetchCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	lb, err := a.qr.LoginBuffers().FetchLoginBuffer(fetchCtx, creds)
+	if err != nil {
+		return nil, err
+	}
+	if lb == "" || lb == acc.LoginBuffer {
+		return nil, errors.New("fresh login_buffer unavailable")
+	}
+	fresh := *acc
+	fresh.LoginBuffer = lb
+	_ = a.db.InvalidateAllSessions(ctx, acc.ID)
+	result, err := call(ctx, &fresh, appID, payload)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.db.SetAccountCredential(context.WithoutCancel(ctx), acc.ID, lb, acc.Credentials); err != nil {
+		log.Printf("[invokeWXApp] 账号 %d (%s) 新 login_buffer 验证成功但持久化失败: %v", acc.ID, acc.OpenID, err)
+	}
+	_ = a.db.SetAccountStatus(ctx, acc.ID, "alive")
+	acc.LoginBuffer = lb
+	log.Printf("[invokeWXApp] 账号 %d (%s) 应用层持续拒绝，已拉取新 login_buffer 重建会话并恢复", acc.ID, acc.OpenID)
+	return result, nil
 }
 
 func (a *App) invokeGetCode(ctx context.Context, acc *store.WechatAccount, appID string, _ map[string]any) (map[string]any, error) {
