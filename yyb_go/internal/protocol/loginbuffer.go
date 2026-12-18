@@ -54,8 +54,6 @@ func (e *LoginBufferRejectedError) Error() string {
 	return fmt.Sprintf("login_buffer failed: code=%d msg=%s", e.Code, e.Message)
 }
 
-// IsHardCredentialRevoked reports whether an upstream refresh/check_login error
-// indicates explicit WeChat refresh_token revocation (42007 / 40030 / 42002 / 40188).
 func IsHardCredentialRevoked(err error) bool {
 	if err == nil {
 		return false
@@ -79,10 +77,6 @@ type LoginBufferCredentials struct {
 	Nickname          string            `json:"nickname"`
 	ExpiresAt         int64             `json:"expires_at"`
 	ExpiresIn         int64             `json:"expires_in"`
-	// DeviceGUID / DeviceQimei36 为应用宝渠道持久化绑定的账号独立设备标识。
-	// 腾讯自 2026-12 起在 pcyyb_oauth 回调上校验 guid 是否已在应用宝设备网关登记，
-	// 多账号共用同一设备标识会触发 HTTP 403；换票成功后随凭据一起持久化，
-	// 账号更新重扫时复用，避免每次扫码都生成新设备。
 	DeviceGUID    string `json:"device_guid,omitempty"`
 	DeviceQimei36 string `json:"device_qimei36,omitempty"`
 }
@@ -169,8 +163,6 @@ func (c LoginBufferCredentials) Expired(skew time.Duration) bool {
 	return time.Now().Add(skew).Unix() >= c.ExpiresAt
 }
 
-// CanFetchBuffer reports whether the stored credentials can directly mint a fresh
-// WMPF login_buffer without rotating the outer refresh/login key first.
 func (c LoginBufferCredentials) CanFetchBuffer(skew time.Duration) bool {
 	if c.EffectiveProvider() == "pcmgr" {
 		return c.PCMgr.Validate() == nil
@@ -178,7 +170,6 @@ func (c LoginBufferCredentials) CanFetchBuffer(skew time.Duration) bool {
 	return c.AccessToken != "" && !c.Expired(skew)
 }
 
-// CanRefresh reports whether the stored credentials carry long-lived renewal material.
 func (c LoginBufferCredentials) CanRefresh() bool {
 	if c.EffectiveProvider() == "pcmgr" {
 		return c.PCMgr.Validate() == nil
@@ -186,8 +177,6 @@ func (c LoginBufferCredentials) CanRefresh() bool {
 	return c.RefreshToken != ""
 }
 
-// ShouldBackgroundRenew reports whether the background keepalive loop should
-// proactively rotate the outer credential token/key at timestamp now.
 func (c LoginBufferCredentials) ShouldBackgroundRenew(now, aheadSec int64) bool {
 	if c.EffectiveProvider() == "pcmgr" {
 		return c.PCMgr.Validate() == nil && now >= c.PCMgr.NextRenewAt()
@@ -213,9 +202,6 @@ func NewLoginBufferClient(timeout time.Duration) *LoginBufferClient {
 	}
 }
 
-// NewLoginBufferClientWithHTTPClient 使用调用方提供的 HTTP 客户端
-// （例如与 subscribe 长连接、OAuth 回调共用同一代理出口的 Transport），
-// 避免 login_buffer / refresh 请求与设备登记走不同出口 IP 被网关拒绝。
 func NewLoginBufferClientWithHTTPClient(httpClient *http.Client, timeout time.Duration) *LoginBufferClient {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: timeout}
@@ -286,8 +272,6 @@ func (c *LoginBufferClient) RefreshCredentials(ctx context.Context, creds LoginB
 	if creds.RefreshToken == "" {
 		return LoginBufferCredentials{}, fmt.Errorf("missing refresh token")
 	}
-	// QR login originates from /pc_yyb/pcyyb_oauth (business "pc_yyb").
-	// Set YYB_APPSTORE_REFRESH_MODE=legacy_auth to force the historical _auth route.
 	mode := strings.ToLower(strings.TrimSpace(os.Getenv("YYB_APPSTORE_REFRESH_MODE")))
 	business, endpoint, key := mainBusinessID, mainRefreshURL, ""
 	if mode == "legacy_auth" || creds.RefreshBusinessID == loginBusinessID {
@@ -299,9 +283,6 @@ func (c *LoginBufferClient) RefreshCredentials(ctx context.Context, creds LoginB
 	}
 	var rejected *RefreshRejectedError
 	if errors.As(err, &rejected) && rejected.Code == -109 && ctx.Err() == nil {
-		// -109 is a gateway wrapper (RC_PARAMS_INVALID), not proof of revocation.
-		// Query official /pc_yyb/pcyyb_check_login once to recover/rotate or reveal
-		// the underlying WeChat error code (e.g. 42007 / 40030).
 		checked, checkErr := c.CheckLogin(ctx, creds)
 		if checkErr == nil {
 			return checked, nil
@@ -383,8 +364,6 @@ func (c *LoginBufferClient) RefreshLoginBuffer(ctx context.Context, creds LoginB
 	}
 	lb, err := c.FetchLoginBuffer(ctx, refreshed)
 	if err != nil {
-		// Always return rotated credentials even if FetchLoginBuffer fails,
-		// so callers persist the new access/refresh tokens instead of losing them.
 		return LoginBufferResult{Credentials: refreshed, Refreshed: true}, err
 	}
 	return LoginBufferResult{LoginBuffer: lb, Credentials: refreshed, Refreshed: true}, nil
