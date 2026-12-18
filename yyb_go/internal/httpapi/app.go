@@ -127,7 +127,10 @@ func NewApp(cfg Config) (*App, error) {
 		resources:    res,
 		db:           db,
 		pool:         pool,
-		qr:           qr.NewClient(cfg.RequestTimeout),
+		// TCPProxy 必须同时传给扫码客户端：subscribe 长连接、OAuth 回调与
+		// login_buffer 请求要和协议池同出口，否则网关按源 IP 校验 guid
+		// 登记时会回调 403。
+		qr:           qr.NewClientWithProxy(cfg.RequestTimeout, cfg.TCPProxy),
 		qrSessions:   map[string]*qr.Session{},
 		ualFailUntil: map[int64]time.Time{},
 		wxpSessions:  map[int64]*wxPusherQRSession{},
@@ -580,11 +583,31 @@ func (a *App) handleQRRoot(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	a.qrSessions[img.Session.ID] = img.Session
+	// 同一应用宝 guid 只允许一条 subscribe 长连接在线：带 ref 重扫或前端
+	// 刷新换码时，旧会话若还挂着同 guid 的连接，会与新连接互踢，或在旧
+	// 连接被清理关闭时把 guid 一并注销，导致新会话回调 403。建新码时
+	// 主动顶替同 guid 的旧会话（正在 confirm 的除外，它自己会收尾）。
+	var superseded []*qr.Session
+	if img.Session.Product == "appstore" && img.Session.ClientGUID != "" {
+		for sid, sess := range a.qrSessions {
+			if sid != img.Session.ID && sess.Product == "appstore" && sess.ClientGUID == img.Session.ClientGUID {
+				delete(a.qrSessions, sid)
+				superseded = append(superseded, sess)
+			}
+		}
+	}
 	keep := make(map[string]bool, len(a.qrSessions))
 	for sid := range a.qrSessions {
 		keep[sid] = true
 	}
 	a.mu.Unlock()
+	for _, sess := range superseded {
+		if sess.TryLockConfirm() {
+			sess.Close()
+			sess.UnlockConfirm()
+			_ = os.Remove(a.resources.qrPath(sess.ID))
+		}
+	}
 	path := a.resources.qrPath(img.Session.ID)
 	_ = os.WriteFile(path, img.ImageBytes, 0o644)
 	a.cleanupQR(keep)
@@ -1698,8 +1721,13 @@ func (a *App) dropQRSession(id string) {
 	sess := a.qrSessions[id]
 	delete(a.qrSessions, id)
 	a.mu.Unlock()
-	// 释放应用宝设备登记长连接（非应用宝会话为空操作）。
-	sess.Close()
+	// 释放应用宝设备登记长连接（非应用宝会话为空操作）。若该会话正在
+	// confirm（并发轮询与确认竞态），绝不能在回调途中关连接，交给
+	// confirm 路径自己收尾。
+	if sess != nil && sess.TryLockConfirm() {
+		sess.Close()
+		sess.UnlockConfirm()
+	}
 	_ = os.Remove(a.resources.qrPath(id))
 }
 
@@ -1715,7 +1743,11 @@ func (a *App) pruneQR() {
 	a.mu.Unlock()
 	for _, sess := range drop {
 		// 释放应用宝设备登记长连接，避免未完成的扫码会话长期占用连接。
-		sess.Close()
+		// 正在 confirm 的会话跳过关闭，避免回调途中连接被关导致 403。
+		if sess.TryLockConfirm() {
+			sess.Close()
+			sess.UnlockConfirm()
+		}
 		_ = os.Remove(a.resources.qrPath(sess.ID))
 	}
 }
