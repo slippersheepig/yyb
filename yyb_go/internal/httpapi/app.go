@@ -48,10 +48,10 @@ type Config struct {
 	WxPusherAppToken  string
 	WxPusherAppName   string
 	WxPusherBaseURL   string
-	AutopostURL       string // autopost service URL for JD verification
-	AutopostToken     string // Bearer token for autopost service auth
-	WebDomain         string // this server's external URL (e.g. https://yyb.example.com)
-	ListenPort        int    // this server's listen port (for fallback WebDomain)
+	AutopostURL       string
+	AutopostToken     string
+	WebDomain         string
+	ListenPort        int
 }
 
 type App struct {
@@ -127,9 +127,6 @@ func NewApp(cfg Config) (*App, error) {
 		resources:    res,
 		db:           db,
 		pool:         pool,
-		// TCPProxy 必须同时传给扫码客户端：subscribe 长连接、OAuth 回调与
-		// login_buffer 请求要和协议池同出口，否则网关按源 IP 校验 guid
-		// 登记时会回调 403。
 		qr:           qr.NewClientWithProxy(cfg.RequestTimeout, cfg.TCPProxy),
 		qrSessions:   map[string]*qr.Session{},
 		ualFailUntil: map[int64]time.Time{},
@@ -140,15 +137,6 @@ func NewApp(cfg Config) (*App, error) {
 	}, nil
 }
 
-// StartAutoRefresh launches a background goroutine for lightweight credential
-// renewal and WMPF session maintenance:
-//   - Lightweight DB scan every KeepAliveInterval (default 2m; no network traffic
-//     unless an account is actually within its renewal window).
-//   - Outer credential renewal: PCMgr rotates LoginKey on its half-interval
-//     schedule (cmd 20042); Appstore refreshes via /pc_yyb/pcyyb_refresh_token
-//     (and /pc_yyb/pcyyb_check_login on -109) within KeepAliveAhead (default 5m),
-//     persisting rotated credentials immediately without prematurely minting login_buffer.
-//   - Proactive anonymous MMTLS PSK renewal for active WMPF sessions.
 func (a *App) StartAutoRefresh(ctx context.Context) {
 	if a.cfg.KeepAliveInterval < 0 {
 		log.Printf("[autoRefresh] disabled by configuration")
@@ -160,7 +148,6 @@ func (a *App) StartAutoRefresh(ctx context.Context) {
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	// Run once on startup after a short delay to let the server bind first.
 	select {
 	case <-ctx.Done():
 		return
@@ -220,14 +207,12 @@ func (a *App) autoRefreshAll(ctx context.Context) {
 		if acc.Status != nil && *acc.Status == "expired" {
 			continue
 		}
-		// 1. 仅在凭据进入续期窗口时执行 Token/Key 续期并立即落库（应用宝提前刷新，电脑管家半周期续期）
 		if acc.Credentials != nil && !a.isUALBackedOff(acc.ID) {
 			creds := protocol.CredentialsFromMap(acc.Credentials)
 			if creds.ShouldBackgroundRenew(now, aheadSec) {
 				a.refreshOneAccount(ctx, acc)
 			}
 		}
-		// 2. 维护底层 WMPF 会话：确保会话已预热落库，并在外层 MMTLS PSK 临近过期时匿名续期 PSK（保留 AppSession）
 		keepCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 		if err := a.pool.KeepSessionFresh(keepCtx, acc.LoginBuffer, acc.ID, a.cfg.TCPProxy, 30*time.Minute); err != nil {
 			log.Printf("[autoRefresh] account %d (%s) WMPF session keep-fresh skipped: %v", acc.ID, acc.OpenID, err)
@@ -255,7 +240,6 @@ func (a *App) refreshOneAccount(ctx context.Context, acc *store.WechatAccount) {
 		log.Printf("[autoRefresh] account %d (%s) credential refreshed OK (provider=%s, expires_in=%ds)", acc.ID, acc.OpenID, refreshed.EffectiveProvider(), refreshed.ExpiresIn)
 		return
 	}
-	// 退避冷却避免每 2 分钟重复冲击腾讯 UAL；同时绝不清空可能仍可用的底层 WMPF AppSession/AutoAuth
 	if protocol.IsHardCredentialRevoked(err) {
 		a.setUALBackoff(acc.ID, 6*time.Hour)
 		log.Printf("[autoRefresh] account %d (%s) OAuth revoked upstream (preserving WMPF session): %v", acc.ID, acc.OpenID, err)
@@ -272,10 +256,8 @@ func (a *App) Close() error {
 	return nil
 }
 
-// DB returns the underlying store.DB (used by the Telegram bot).
 func (a *App) DB() *store.DB { return a.db }
 
-// SetTelegramBot wires the bot so the App can push login notifications.
 func (a *App) SetTelegramBot(bot *tgbot.Bot) { a.tgBot = bot }
 
 func (a *App) Handler() http.Handler {
@@ -286,7 +268,6 @@ func (a *App) Handler() http.Handler {
 	router := gin.New()
 	router.Use(gin.Logger(), gin.Recovery())
 
-	// ── 公开路由（无需鉴权）──
 	router.Any("/", gin.WrapF(a.handleIndex))
 	router.Any("/scan", gin.WrapF(a.handleScan))
 	router.Any("/login", gin.WrapF(a.handleLogin))
@@ -299,14 +280,12 @@ func (a *App) Handler() http.Handler {
 	router.Any("/qr", gin.WrapF(a.handleQRRoot))
 	router.Any("/qr/*path", gin.WrapF(a.handleQR))
 
-	// ── Web 管理路由（需 admin session）──
 	adminGroup := router.Group("", a.RequireAdminAuth())
 	adminGroup.Any("/admin", gin.WrapF(a.handleAdmin))
 	adminGroup.Any("/api/admin/accounts", gin.WrapF(a.handleAdminAccounts))
 	adminGroup.Any("/api/admin/accounts/refresh", gin.WrapF(a.handleAdminRefresh))
 	adminGroup.Any("/api/admin/accounts/delete", gin.WrapF(a.handleAdminDelete))
 
-	// ── 用户路由（需 user session 或 admin session）──
 	userGroup := router.Group("", a.RequireUserAuth())
 	userGroup.Any("/my", gin.WrapF(a.handleMy))
 	userGroup.Any("/api/my/status", gin.WrapF(a.handleMyStatus))
@@ -322,12 +301,10 @@ func (a *App) Handler() http.Handler {
 	userGroup.Any("/api/wx/bind-code", gin.WrapF(a.handleWxBindCode))
 	userGroup.Any("/api/wx/bind-status", gin.WrapF(a.handleWxBindStatus))
 
-	// ── 公开的回调与绑定路由 ──
 	router.Any("/api/wxpusher/callback", gin.WrapF(a.handleWxPusherCallback))
 	router.Any("/api/wx/bind", gin.WrapF(a.handleWxBind))
 	router.Any("/api/wx/pending", gin.WrapF(a.handleWxPending))
 
-	// ── 受保护路由（需要鉴权）──
 	protected := router.Group("", a.authMiddleware())
 	protected.Any("/docs", func(c *gin.Context) {
 		c.Redirect(http.StatusMovedPermanently, "/docs/index.html")
@@ -390,7 +367,6 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	// Serve the user-facing scan homepage directly at "/" (admin dashboard remains at "/admin").
 	serveFileOrText(w, r, filepath.Join(a.resources.Templates, "scan.html"), fallbackScanHTML)
 }
 
@@ -414,7 +390,6 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
 		user := strings.TrimSpace(r.FormValue("username"))
 		pass := r.FormValue("password")
-		// 也支持 JSON body: {"username":"...","password":"..."}
 		if user == "" || pass == "" {
 			var body struct {
 				Username string `json:"username"`
@@ -561,8 +536,6 @@ func (a *App) handleQRRoot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// 更新已有应用宝账号重扫时，复用该账号已绑定的设备 guid / qimei36，
-	// 避免每次重扫都登记新设备。仅接受明确传入且可解析的账号引用。
 	boundGUID, boundQimei := "", ""
 	if accountRef := strings.TrimSpace(firstNonEmpty(r.URL.Query().Get("ref"), r.URL.Query().Get("account"), reqBody.Ref, reqBody.Account)); accountRef != "" {
 		acc, accErr := a.db.ResolveAccount(r.Context(), accountRef)
@@ -583,10 +556,7 @@ func (a *App) handleQRRoot(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	a.qrSessions[img.Session.ID] = img.Session
-	// 同一应用宝 guid 只允许一条 subscribe 长连接在线：带 ref 重扫或前端
-	// 刷新换码时，旧会话若还挂着同 guid 的连接，会与新连接互踢，或在旧
-	// 连接被清理关闭时把 guid 一并注销，导致新会话回调 403。建新码时
-	// 主动顶替同 guid 的旧会话（正在 confirm 的除外，它自己会收尾）。
+	// 同 guid 只保留一条 subscribe 连接，旧会话直接顶替关闭。
 	var superseded []*qr.Session
 	if img.Session.Product == "appstore" && img.Session.ClientGUID != "" {
 		for sid, sess := range a.qrSessions {
@@ -681,9 +651,6 @@ func (a *App) handleQR(w http.ResponseWriter, r *http.Request) {
 		sess.LockConfirm()
 		defer sess.UnlockConfirm()
 
-		// Idempotent fast-path: if an earlier confirm request already stored the account
-		// (e.g. client retried after a transient proxy/network drop), return the same account
-		// and refresh the user session cookie instead of failing with 404 qr session not found.
 		if confirmedID := sess.GetConfirmedAccountID(); confirmedID > 0 {
 			if existingAcc, getErr := a.db.GetAccount(r.Context(), confirmedID); getErr == nil && existingAcc != nil {
 				if userToken, tokErr := a.db.CreateUserSession(r.Context(), existingAcc.ID, 7*24*time.Hour); tokErr == nil && userToken != "" {
@@ -710,10 +677,8 @@ func (a *App) handleQR(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sess.SetConfirmedAccountID(acc.ID)
-		// 登录凭据已落库，设备登记长连接不再需要，立即释放。
 		sess.Close()
 		_ = os.Remove(a.resources.qrPath(sessionID))
-		// Keep session entry briefly until pruneQR() expires it so duplicate/retried confirm calls stay idempotent.
 		userToken, err := a.db.CreateUserSession(r.Context(), acc.ID, 7*24*time.Hour)
 		if err == nil && userToken != "" {
 			http.SetCookie(w, sessionCookie(r, "yyb_user", userToken, time.Now().Add(7*24*time.Hour)))
@@ -907,9 +872,6 @@ func (a *App) handleGetH5Code(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, expired.clientMessage())
 			return
 		}
-		// Return 424 Failed Dependency instead of 502 Bad Gateway so reverse proxies
-		// like Cloudflare pass our structured JSON error body straight through instead
-		// of replacing 502 responses with a generic edge gateway error page.
 		writeError(w, http.StatusFailedDependency, "h5code call failed: "+err.Error())
 		return
 	}
@@ -1074,7 +1036,6 @@ func (a *App) serveAvatar(w http.ResponseWriter, r *http.Request, acc *store.Wec
 	writeError(w, http.StatusNotFound, "no avatar")
 }
 
-// accountDeviceIdentity 读取应用宝账号已绑定的设备标识。
 func accountDeviceIdentity(acc *store.WechatAccount) (guid, qimei string) {
 	if acc == nil || acc.Credentials == nil {
 		return "", ""
@@ -1088,7 +1049,6 @@ func accountDeviceIdentity(acc *store.WechatAccount) (guid, qimei string) {
 	return guid, qimei
 }
 
-// firstNonEmpty returns the first string in values containing non-whitespace characters.
 func firstNonEmpty(values ...string) string {
 	for _, v := range values {
 		if strings.TrimSpace(v) != "" {
@@ -1098,9 +1058,6 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// getLoginBufferWithRetry absorbs the brief 1-3s propagation window right after
-// PCMgr code exchange where command 20138 can transiently return BufferRejectedError
-// (e.g. code=6) before succeeding. Single-use OAuth codes are never re-submitted.
 func (a *App) getLoginBufferWithRetry(ctx context.Context, sess *qr.Session) (protocol.LoginBufferResult, error) {
 	result, err := a.qr.GetLoginBuffer(ctx, sess)
 	if err == nil || !shouldRetryConfirmBuffer(err) {
@@ -1151,7 +1108,6 @@ func extractScanUnionID(creds protocol.LoginBufferCredentials, userInfo map[stri
 }
 
 func (a *App) storeFromScan(ctx context.Context, loginBuffer string, creds protocol.LoginBufferCredentials, userInfo map[string]any) (*store.WechatAccount, error) {
-	// 1. 优先尝试按 OpenID 或 UnionID 匹配已有账号
 	var existingAcc *store.WechatAccount
 	if acc, err := a.db.GetAccountByOpenID(ctx, creds.OpenID); err == nil && acc != nil {
 		existingAcc = acc
@@ -1169,8 +1125,6 @@ func (a *App) storeFromScan(ctx context.Context, loginBuffer string, creds proto
 		seedOpenID = existingAcc.OpenID
 	}
 
-	// 2. 趁新拿到的 login_buffer 在有效期内立即建立 WMPF 会话，同时获取微信底层唯一 UIN，
-	//    以便将跨通道重扫（如旧应用宝账号改用电脑管家扫码）原位合并到同一账号（保留原 OpenID、青龙映射与 WxPusher 绑定）。
 	warmupCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	warmedSess, warmErr := a.pool.WarmupLoginBuffer(warmupCtx, loginBuffer, seedOpenID, a.cfg.TCPProxy)
 	cancel()
@@ -1209,7 +1163,6 @@ func (a *App) storeFromScan(ctx context.Context, loginBuffer string, creds proto
 		return nil, err
 	}
 
-	// 3. 重新扫码成功，清理旧会话缓存、退避状态、二验风险链接与重扫推送冷却，并保存刚预热的 WMPF 会话
 	a.clearUALBackoff(acc.ID)
 	_ = a.db.InvalidateAllSessions(ctx, acc.ID)
 	_ = a.db.SetJdRiskURL(ctx, acc.ID, "")
@@ -1225,7 +1178,6 @@ func (a *App) storeFromScan(ctx context.Context, loginBuffer string, creds proto
 		}
 	}
 
-	// Notify Telegram admins about the new login.
 	if a.tgBot != nil && acc != nil {
 		ev := tgbot.NewLoginEvent{
 			OpenID:   acc.OpenID,
@@ -1243,14 +1195,12 @@ func (a *App) refreshLiveness(ctx context.Context, acc *store.WechatAccount) str
 		_ = a.db.SetAccountStatus(ctx, acc.ID, "expired")
 		return "expired"
 	}
-	// 尝试通过微信底层 WMPF MMTLS 会话校验账号存活
 	proxy := a.cfg.TCPProxy
 	err := a.pool.CheckLiveness(ctx, acc.LoginBuffer, acc.ID, proxy)
 	if err == nil {
 		_ = a.db.SetAccountStatus(ctx, acc.ID, "alive")
 		return "alive"
 	}
-	// 只有当明确是 manualauth 认证失败/凭据被微信拒绝时，先尝试按需刷新 login_buffer 再判定是否 expired
 	if isLoginBufferExpiredErr(err) {
 		if refreshed, reason := a.tryRefreshLoginBuffer(ctx, acc); refreshed {
 			_ = a.db.InvalidateAllSessions(ctx, acc.ID)
@@ -1272,7 +1222,6 @@ func (a *App) refreshLiveness(ctx context.Context, acc *store.WechatAccount) str
 			return "expired"
 		}
 	}
-	// 网络超时等临时错误，保持原有状态（默认 alive）
 	currentStatus := "alive"
 	if acc.Status != nil && *acc.Status != "" {
 		currentStatus = *acc.Status
@@ -1342,16 +1291,11 @@ func isNonRetryableBizErr(err error) bool {
 	var h5Rej *protocol.ErrH5OAuthBusinessRejected
 	var a8Rej *protocol.ErrH5A8KeyBusinessRejected
 	if errors.As(err, &h5Rej) || errors.As(err, &a8Rej) {
-		// oauth_authorize / ilinkgeta8key 已成功解密并返回明确业务拒绝码，说明底层会话本身存活；
-		// 绝不因 H5 业务拒绝去消耗一次性 AutoAuth 密钥或清空缓存会话重建。
 		return true
 	}
 	return false
 }
 
-// shouldRebuildSession distinguishes genuine WeChat session/decrypt invalidations
-// from transient network/timeout blips so a brief timeout never burns a rotating
-// AutoAuth key or deletes a healthy cached WMPF AppSession.
 func shouldRebuildSession(err error) bool {
 	if err == nil {
 		return false
@@ -1383,14 +1327,6 @@ func shouldRebuildSession(err error) bool {
 		strings.Contains(msg, "did not contain application data")
 }
 
-// tryRefreshLoginBuffer attempts to obtain a fresh login_buffer when ManualAuth
-// rejects the stored one:
-//   - For PCMgr (电脑管家): first calls native cmd 20138 (FetchBuffer) with the active
-//     30-day LoginKey, then falls back to cmd 20042 (Renew) + 20138 if needed.
-//   - For Appstore (应用宝): first calls FetchLoginBuffer with an unexpired access_token,
-//     then RefreshCredentials (/pc_yyb/pcyyb_refresh_token + check_login) + FetchLoginBuffer.
-//
-// Rotated credentials are always persisted immediately even if FetchLoginBuffer fails.
 func (a *App) tryRefreshLoginBuffer(ctx context.Context, acc *store.WechatAccount) (bool, string) {
 	if acc == nil || acc.Credentials == nil {
 		return false, "no stored credentials"
@@ -1474,12 +1410,9 @@ func (a *App) retryWithFreshLoginBuffer(ctx context.Context, acc *store.WechatAc
 
 func (a *App) invokeWXApp(ctx context.Context, acc *store.WechatAccount, appID string, payload map[string]any, call wxappCall) (map[string]any, error) {
 	proxy := a.cfg.TCPProxy
-	// Bound total per-request recovery budget so serial fallbacks never cascade
-	// past reverse-proxy / client timeouts (preventing opaque gateway 502/504s).
 	ctx, cancel := context.WithTimeout(ctx, 24*time.Second)
 	defer cancel()
 
-	// 1. 优先使用当前已缓存 session（外层 PSK 过期时 pool.state 会自动匿名续期 PSK 并保留 AppSession）
 	result, err := call(ctx, acc, appID, payload)
 	if err == nil {
 		if acc.Status == nil || *acc.Status != "alive" {
@@ -1493,9 +1426,6 @@ func (a *App) invokeWXApp(ctx context.Context, acc *store.WechatAccount, appID s
 	if isLoginBufferExpiredErr(err) {
 		return a.retryWithFreshLoginBuffer(ctx, acc, appID, payload, call, err)
 	}
-	// H5 OAuth（/wx/h5code、/wxapp/getH5Code）：授权请求可能已发出后，
-	// 不再续期 PSK、不消耗 AutoAuth 密钥、不重建会话、不切换出口重放。
-	// 对应上游 v0.3.1「修复 H5 隐式重放」与 v0.3.19（#178）。
 	if protocol.IsH5AuthorizationAttempt(err) {
 		return nil, err
 	}
@@ -1505,7 +1435,6 @@ func (a *App) invokeWXApp(ctx context.Context, acc *store.WechatAccount, appID s
 
 	firstDiag := err.Error()
 
-	// 2. 若属于外层传输/PSK 异常（非明确业务码或 ShortLink 应用层拒绝），先尝试仅匿名刷新外层 MMTLS PSK
 	var h5Rej *protocol.ErrH5OAuthBusinessRejected
 	var slRej *protocol.ShortlinkRejectedError
 	if !errors.As(err, &h5Rej) && !errors.As(err, &slRej) {
@@ -1529,8 +1458,6 @@ func (a *App) invokeWXApp(ctx context.Context, acc *store.WechatAccount, appID s
 		return nil, err
 	}
 
-	// 3. 会话在微信侧失效（如 shortlink_application -14 或会话超时）：
-	//    在删除缓存会话前，优先尝试独立的微信原生 iLink AutoAuth (cmd 3198) 轮换密钥恢复（不依赖 OAuth/login_buffer）
 	var autoAuthDiag string
 	if autoErr := a.pool.TryNativeAutoAuth(ctx, acc.ID, proxy); autoErr == nil {
 		log.Printf("[invokeWXApp] 账号 %d (%s) 原生 AutoAuth(3198) 密钥轮换成功，重试业务调用", acc.ID, acc.OpenID)
@@ -1554,7 +1481,6 @@ func (a *App) invokeWXApp(ctx context.Context, acc *store.WechatAccount, appID s
 		return nil, err
 	}
 
-	// 4. 清理失效会话，使用 login_buffer 重建 WMPF 会话
 	log.Printf("[invokeWXApp] 账号 %d (%s) 业务调用失败: %v，清理失效会话并尝试重建", acc.ID, acc.OpenID, err)
 	_ = a.db.InvalidateAllSessions(ctx, acc.ID)
 
@@ -1567,16 +1493,11 @@ func (a *App) invokeWXApp(ctx context.Context, acc *store.WechatAccount, appID s
 		return nil, err
 	}
 
-	// 5. 重建时若 login_buffer 被拒绝，先尝试按需刷新 OAuth 凭据与 login_buffer 再判定 expired
 	log.Printf("[invokeWXApp] 账号 %d (%s) 重建会话后依然失败: %v", acc.ID, acc.OpenID, err)
 	if isLoginBufferExpiredErr(err) {
 		return a.retryWithFreshLoginBuffer(ctx, acc, appID, payload, call, err, firstDiag, autoAuthDiag)
 	}
 
-	// 5b. 重建会话后仍是已认证的应用层拒绝（如 shortlink_application -14）：
-	//     旧 login_buffer 仍可通过 ManualAuth，却持续被应用层拒绝，若不处理要等
-	//     约 1 小时票据自然过期变成 -10 才会拉新票据（上游 v0.3.11 #167）。
-	//     仅在凭据允许不轮换令牌直接拉取新 login_buffer 时拉一次，验证成功后才持久化。
 	var appRej *protocol.ShortlinkRejectedError
 	if ctx.Err() == nil && errors.As(err, &appRej) {
 		if result, freshErr := a.retryWithFreshLoginBufferOnly(ctx, acc, appID, payload, call); freshErr == nil {
@@ -1586,15 +1507,9 @@ func (a *App) invokeWXApp(ctx context.Context, acc *store.WechatAccount, appID s
 		}
 	}
 
-	// 其它网络超时或短链接波动，不误改账号状态为 expired
 	return nil, err
 }
 
-// retryWithFreshLoginBufferOnly fetches one fresh login_buffer with the already
-// stored credential (no token rotation), rebuilds the session and retries the
-// call once. The replacement buffer is persisted only after the retry succeeds.
-// Backport of the upstream v0.3.11 fix for repeated application-level -14 on a
-// still-loginable ticket (#167).
 func (a *App) retryWithFreshLoginBufferOnly(ctx context.Context, acc *store.WechatAccount, appID string, payload map[string]any, call wxappCall) (map[string]any, error) {
 	if acc == nil || acc.Credentials == nil {
 		return nil, errors.New("no stored credentials")
@@ -1721,9 +1636,6 @@ func (a *App) dropQRSession(id string) {
 	sess := a.qrSessions[id]
 	delete(a.qrSessions, id)
 	a.mu.Unlock()
-	// 释放应用宝设备登记长连接（非应用宝会话为空操作）。若该会话正在
-	// confirm（并发轮询与确认竞态），绝不能在回调途中关连接，交给
-	// confirm 路径自己收尾。
 	if sess != nil && sess.TryLockConfirm() {
 		sess.Close()
 		sess.UnlockConfirm()
@@ -1742,8 +1654,6 @@ func (a *App) pruneQR() {
 	}
 	a.mu.Unlock()
 	for _, sess := range drop {
-		// 释放应用宝设备登记长连接，避免未完成的扫码会话长期占用连接。
-		// 正在 confirm 的会话跳过关闭，避免回调途中连接被关导致 403。
 		if sess.TryLockConfirm() {
 			sess.Close()
 			sess.UnlockConfirm()
@@ -1788,8 +1698,6 @@ func writeRawJSON(w http.ResponseWriter, status int, v any) {
 	_ = enc.Encode(v)
 }
 
-// writeCallbackError 将应用宝 OAuth 回调失败映射为不可重试的 422，
-// 避免前端拿同一个已消费的一次性 code 反复重试。
 func writeCallbackError(w http.ResponseWriter, err error) bool {
 	var callback *qr.AppstoreCallbackError
 	if !errors.As(err, &callback) {
@@ -1856,7 +1764,6 @@ func safeName(s string) string {
 	return b.String()
 }
 
-// ── Web 管理 handler 函数 ─────────────────────────────────────────────
 
 func (a *App) handleAdminAccounts(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
