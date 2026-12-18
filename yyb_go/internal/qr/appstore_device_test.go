@@ -50,7 +50,7 @@ func stubAppstoreRegister(t *testing.T) func() []string {
 	}
 }
 
-// 新账号每次分配独立 UUIDv4 与 qimei36 并登记为在线长连接；已绑定设备复用且不重复登记；非法 guid 报错。
+// 新账号每次分配独立 UUIDv4、统一使用固定真实 qimei36 并登记为在线长连接；已绑定设备复用 guid；非法 guid 报错。
 func TestAppstoreDeviceNormalizationAndResolve(t *testing.T) {
 	const (
 		validGUID  = "3fe3a92a0f5c32debd8dc2f8df1c2192"
@@ -87,10 +87,11 @@ func TestAppstoreDeviceNormalizationAndResolve(t *testing.T) {
 	if dev1.GUID[12] != '4' {
 		t.Fatalf("guid %q is not UUIDv4 (version nibble = %q)", dev1.GUID, dev1.GUID[12])
 	}
-	// 登记时必须已经生成 qimei36，且登记帧使用同一值。
+	// qimei36 必须是统一的固定真实设备指纹（随机值会被网关 403），
+	// 且登记帧/心跳帧/回调 Cookie 使用同一值。
 	for _, dev := range []appstoreDevice{dev1, dev2} {
-		if !hex36RE.MatchString(dev.Qimei36) || dev.Link == nil || dev.Link.qimei36 != dev.Qimei36 {
-			t.Fatalf("device = %+v, want 36-hex qimei36 bound to link", dev)
+		if dev.Qimei36 != validQimei || dev.Link == nil || dev.Link.qimei36 != dev.Qimei36 {
+			t.Fatalf("device = %+v, want fixed qimei36 %s bound to link", dev, validQimei)
 		}
 		dev.Link.Close()
 	}
@@ -118,13 +119,13 @@ func TestAppstoreDeviceNormalizationAndResolve(t *testing.T) {
 	}
 	rereg.Link.Close()
 
-	// 已绑定但缺少 qimei36 时应补生成，保证登记帧与回调 Cookie 一致。
-	noQimei, err := resolveAppstoreDevice(context.Background(), validGUID, "", appstoreDialOptions{}, true, false)
+	// 已绑定但缺少 qimei36、或存的是旧随机值时，一律改用固定真实指纹。
+	noQimei, err := resolveAppstoreDevice(context.Background(), validGUID, "0123456789abcdef0123456789abcdef0123", appstoreDialOptions{}, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hex36RE.MatchString(noQimei.Qimei36) {
-		t.Fatalf("generated qimei36 = %q", noQimei.Qimei36)
+	if noQimei.Qimei36 != validQimei {
+		t.Fatalf("qimei36 = %q, want fixed %q", noQimei.Qimei36, validQimei)
 	}
 	noQimei.Link.Close()
 
@@ -332,9 +333,17 @@ func TestAppstoreSubscribeLinkRegistersAndStaysOpen(t *testing.T) {
 	}
 	t.Cleanup(dev.Link.Close)
 
-	got := waitForFrames(t, frames, 1)
+	// 登记序列必须是 type=1 登记帧 + type=5 属性帧（中间还有 type=2
+	// 心跳 Ping，mock 网关已回 Pong，否则 resolve 就会失败）。
+	got := waitForFrames(t, frames, 2)
 	if got[0].GUID != dev.GUID || got[0].Type != 1 || got[0].Qimei36 != dev.Qimei36 {
 		t.Fatalf("subscribe frame = %+v, want guid=%s type=1 qimei36=%s", got[0], dev.GUID, dev.Qimei36)
+	}
+	if got[1].GUID != dev.GUID || got[1].Type != 5 {
+		t.Fatalf("attribute frame = %+v, want guid=%s type=5", got[1], dev.GUID)
+	}
+	if dev.Qimei36 != defaultAppstoreQimei36 {
+		t.Fatalf("qimei36 = %q, want fixed %q", dev.Qimei36, defaultAppstoreQimei36)
 	}
 
 	// 登记完成后连接必须仍然在线（旧实现在此处已经关闭连接，导致回调 403）。
@@ -342,11 +351,18 @@ func TestAppstoreSubscribeLinkRegistersAndStaysOpen(t *testing.T) {
 	if !dev.Link.Alive() {
 		t.Fatalf("subscribe link must stay open after registration, err=%v", dev.Link.Err())
 	}
+	// 回调前 Verify 发一轮心跳等 Pong，但不得重复发送 type=1 登记帧。
 	if err := dev.Link.Ensure(context.Background()); err != nil {
 		t.Fatalf("Ensure() on live link = %v", err)
 	}
-	if got := frames(); len(got) != 1 {
-		t.Fatalf("live link must not re-register, frames = %+v", got)
+	type1 := 0
+	for _, f := range frames() {
+		if f.Type == 1 {
+			type1++
+		}
+	}
+	if type1 != 1 {
+		t.Fatalf("live link must not re-register, type=1 frames = %d, all = %+v", type1, frames())
 	}
 
 	dev.Link.Close()
@@ -374,7 +390,7 @@ func TestAppstoreLinkEnsureReconnects(t *testing.T) {
 		t.Fatalf("resolveAppstoreDevice() error = %v", err)
 	}
 	t.Cleanup(dev.Link.Close)
-	waitForFrames(t, frames, 1)
+	waitForFrames(t, frames, 2)
 
 	// 模拟网关侧断开。
 	dev.Link.mu.Lock()
@@ -390,9 +406,17 @@ func TestAppstoreLinkEnsureReconnects(t *testing.T) {
 	if !dev.Link.Alive() {
 		t.Fatalf("link must be alive after Ensure, err=%v", dev.Link.Err())
 	}
-	got := waitForFrames(t, frames, 2)
-	if got[1].GUID != dev.GUID || got[1].Qimei36 != dev.Qimei36 || got[1].Type != 1 {
-		t.Fatalf("re-registration frame = %+v", got[1])
+	// 重连后应再次出现 type=1 登记帧（同 guid / 同固定 qimei36），
+	// 其后跟 type=5 属性帧。
+	got := waitForFrames(t, frames, 4)
+	var registrations []recordedRegisterFrame
+	for _, f := range got {
+		if f.Type == 1 {
+			registrations = append(registrations, f)
+		}
+	}
+	if len(registrations) != 2 || registrations[1].GUID != dev.GUID || registrations[1].Qimei36 != dev.Qimei36 {
+		t.Fatalf("re-registration frames = %+v, all = %+v", registrations, got)
 	}
 }
 
@@ -451,7 +475,8 @@ func TestClientResolveDeviceRegistersAndReuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bound.GUID != dev.GUID || len(bound.Qimei36) != 36 || bound.Link == nil {
+	// 绑定的旧随机 qimei36 被忽略，统一改用固定真实指纹。
+	if bound.GUID != dev.GUID || bound.Qimei36 != defaultAppstoreQimei36 || bound.Link == nil {
 		t.Fatalf("bound device = %+v", bound)
 	}
 	if got := calls(); len(got) != 1 || got[0] != dev.GUID {
