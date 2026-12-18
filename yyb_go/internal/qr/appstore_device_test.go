@@ -20,7 +20,6 @@ import (
 	"time"
 )
 
-// newStubLink 返回一条不依赖真实网络、被视为"在线"的登记长连接（仅用于测试）。
 func newStubLink(guid, qimei36 string) *appstoreDeviceLink {
 	return &appstoreDeviceLink{
 		guid:    guid,
@@ -50,7 +49,6 @@ func stubAppstoreRegister(t *testing.T) func() []string {
 	}
 }
 
-// 新账号每次分配独立 UUIDv4、统一使用固定真实 qimei36 并登记为在线长连接；已绑定设备复用 guid；非法 guid 报错。
 func TestAppstoreDeviceNormalizationAndResolve(t *testing.T) {
 	const (
 		validGUID  = "3fe3a92a0f5c32debd8dc2f8df1c2192"
@@ -83,12 +81,9 @@ func TestAppstoreDeviceNormalizationAndResolve(t *testing.T) {
 	if !hex32RE.MatchString(dev1.GUID) || !hex32RE.MatchString(dev2.GUID) || dev1.GUID == dev2.GUID {
 		t.Fatalf("expected distinct 32-hex guids, got %+v and %+v", dev1, dev2)
 	}
-	// UUIDv4 版本位与变体位应与官方客户端一致。
 	if dev1.GUID[12] != '4' {
 		t.Fatalf("guid %q is not UUIDv4 (version nibble = %q)", dev1.GUID, dev1.GUID[12])
 	}
-	// qimei36 必须是统一的固定真实设备指纹（随机值会被网关 403），
-	// 且登记帧/心跳帧/回调 Cookie 使用同一值。
 	for _, dev := range []appstoreDevice{dev1, dev2} {
 		if dev.Qimei36 != validQimei || dev.Link == nil || dev.Link.qimei36 != dev.Qimei36 {
 			t.Fatalf("device = %+v, want fixed qimei36 %s bound to link", dev, validQimei)
@@ -119,7 +114,6 @@ func TestAppstoreDeviceNormalizationAndResolve(t *testing.T) {
 	}
 	rereg.Link.Close()
 
-	// 已绑定但缺少 qimei36、或存的是旧随机值时，一律改用固定真实指纹。
 	noQimei, err := resolveAppstoreDevice(context.Background(), validGUID, "0123456789abcdef0123456789abcdef0123", appstoreDialOptions{}, true, false)
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +127,6 @@ func TestAppstoreDeviceNormalizationAndResolve(t *testing.T) {
 		t.Fatal("expected error for malformed bound guid")
 	}
 
-	// offline 模式（测试）直接生成 guid / qimei36，不登记也不持连接。
 	before := len(registered())
 	offlineDev, err := resolveAppstoreDevice(context.Background(), "", "", appstoreDialOptions{}, true, true)
 	if err != nil || !hex32RE.MatchString(offlineDev.GUID) || offlineDev.Link != nil {
@@ -150,8 +143,6 @@ type recordedRegisterFrame struct {
 	Qimei36 string  `json:"qimei36"`
 }
 
-// startMockSubscribeWSServer 启动一个本地 TLS WebSocket 服务，模拟 subscribe 设备网关：
-// 对登记帧回复 {"Ret":0,"Msg":"ok"}，应答 ping，并保持连接直到客户端主动关闭。
 func startMockSubscribeWSServer(t *testing.T) (addr string, clientTLS *tls.Config, frames func() []recordedRegisterFrame) {
 	t.Helper()
 	seed := httptest.NewTLSServer(http.NotFoundHandler())
@@ -235,7 +226,6 @@ func startMockSubscribeWSServer(t *testing.T) (addr string, clientTLS *tls.Confi
 						mu.Lock()
 						got = append(got, msg)
 						mu.Unlock()
-						// 与网关一致：登记帧之后立刻回 ack，验证握手缓冲区被正确复用。
 						if err := writeServerWSFrame(c, wsOpcodeText, []byte(`{"Ret":0,"Msg":"ok"}`)); err != nil {
 							return
 						}
@@ -252,7 +242,6 @@ func startMockSubscribeWSServer(t *testing.T) (addr string, clientTLS *tls.Confi
 	}
 }
 
-// readClientWSFrame 读取一个客户端（带掩码）WebSocket 帧。
 func readClientWSFrame(r io.Reader) (byte, []byte, error) {
 	var header [2]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {
@@ -293,7 +282,6 @@ func readClientWSFrame(r io.Reader) (byte, []byte, error) {
 	return op, payload, nil
 }
 
-// writeServerWSFrame 以服务端身份（不掩码）写入一个 WebSocket 帧。
 func writeServerWSFrame(w io.Writer, op byte, payload []byte) error {
 	frame := []byte{0x80 | op}
 	n := len(payload)
@@ -313,7 +301,6 @@ func writeServerWSFrame(w io.Writer, op byte, payload []byte) error {
 	return err
 }
 
-// 真实握手链路：向本地模拟网关发送 guid/type=1/qimei36 登记帧，收到 ack 后连接必须保持在线。
 func TestAppstoreSubscribeLinkRegistersAndStaysOpen(t *testing.T) {
 	addr, clientTLS, frames := startMockSubscribeWSServer(t)
 
@@ -333,8 +320,6 @@ func TestAppstoreSubscribeLinkRegistersAndStaysOpen(t *testing.T) {
 	}
 	t.Cleanup(dev.Link.Close)
 
-	// 登记序列必须是 type=1 登记帧 + type=5 属性帧（中间还有 type=2
-	// 心跳 Ping，mock 网关已回 Pong，否则 resolve 就会失败）。
 	got := waitForFrames(t, frames, 2)
 	if got[0].GUID != dev.GUID || got[0].Type != 1 || got[0].Qimei36 != dev.Qimei36 {
 		t.Fatalf("subscribe frame = %+v, want guid=%s type=1 qimei36=%s", got[0], dev.GUID, dev.Qimei36)
@@ -346,12 +331,10 @@ func TestAppstoreSubscribeLinkRegistersAndStaysOpen(t *testing.T) {
 		t.Fatalf("qimei36 = %q, want fixed %q", dev.Qimei36, defaultAppstoreQimei36)
 	}
 
-	// 登记完成后连接必须仍然在线（旧实现在此处已经关闭连接，导致回调 403）。
 	time.Sleep(300 * time.Millisecond)
 	if !dev.Link.Alive() {
 		t.Fatalf("subscribe link must stay open after registration, err=%v", dev.Link.Err())
 	}
-	// 回调前 Verify 发一轮心跳等 Pong，但不得重复发送 type=1 登记帧。
 	if err := dev.Link.Ensure(context.Background()); err != nil {
 		t.Fatalf("Ensure() on live link = %v", err)
 	}
@@ -374,7 +357,6 @@ func TestAppstoreSubscribeLinkRegistersAndStaysOpen(t *testing.T) {
 	}
 }
 
-// 连接意外断开后，Ensure 必须用同一 guid / qimei36 重连并重新登记。
 func TestAppstoreLinkEnsureReconnects(t *testing.T) {
 	addr, clientTLS, frames := startMockSubscribeWSServer(t)
 
@@ -392,7 +374,6 @@ func TestAppstoreLinkEnsureReconnects(t *testing.T) {
 	t.Cleanup(dev.Link.Close)
 	waitForFrames(t, frames, 2)
 
-	// 模拟网关侧断开。
 	dev.Link.mu.Lock()
 	dev.Link.cur.close(errors.New("mock network reset"))
 	dev.Link.mu.Unlock()
@@ -406,8 +387,6 @@ func TestAppstoreLinkEnsureReconnects(t *testing.T) {
 	if !dev.Link.Alive() {
 		t.Fatalf("link must be alive after Ensure, err=%v", dev.Link.Err())
 	}
-	// 重连后应再次出现 type=1 登记帧（同 guid / 同固定 qimei36），
-	// 其后跟 type=5 属性帧。
 	got := waitForFrames(t, frames, 4)
 	var registrations []recordedRegisterFrame
 	for _, f := range got {
@@ -420,7 +399,6 @@ func TestAppstoreLinkEnsureReconnects(t *testing.T) {
 	}
 }
 
-// 回调前若登记连接已不可用，必须在消费一次性 code 之前失败并给出可诊断原因。
 func TestExchangeAppstoreFailsEarlyWhenDeviceLinkClosed(t *testing.T) {
 	sess := newCallbackSession(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		t.Fatal("callback must not be sent when device link is closed")
@@ -453,7 +431,6 @@ func waitForFrames(t *testing.T, frames func() []recordedRegisterFrame, n int) [
 	return nil
 }
 
-// Client 分配设备时必须先登记为在线长连接，再以 guid 作为 OAuth state；已绑定设备复用。
 func TestClientResolveDeviceRegistersAndReuses(t *testing.T) {
 	registered := stubAppstoreRegister(t)
 	c := &Client{timeout: 5 * time.Second}
@@ -469,13 +446,11 @@ func TestClientResolveDeviceRegistersAndReuses(t *testing.T) {
 	}
 	dev.Link.Close()
 
-	// 已绑定设备：复用并补发登记，不生成新 guid。
 	calls := stubAppstoreRegister(t)
 	bound, err := c.resolveDevice(context.Background(), dev.GUID, strings.Repeat("ab", 18), true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 绑定的旧随机 qimei36 被忽略，统一改用固定真实指纹。
 	if bound.GUID != dev.GUID || bound.Qimei36 != defaultAppstoreQimei36 || bound.Link == nil {
 		t.Fatalf("bound device = %+v", bound)
 	}
@@ -484,7 +459,6 @@ func TestClientResolveDeviceRegistersAndReuses(t *testing.T) {
 	}
 	bound.Link.Close()
 
-	// 离线模式不登记、不持连接，但仍生成完整设备标识。
 	c.offlineMint = true
 	offline, err := c.resolveDevice(context.Background(), "", "", true)
 	if err != nil || offline.Link != nil || !hex36RE.MatchString(offline.Qimei36) {
