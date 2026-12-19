@@ -13,9 +13,6 @@ import "errors"
 // application-level rejection (ShortlinkRejectedError, e.g. -14, rejected
 // before the authorization ran) are returned unwrapped so the generic
 // recovery path may still handle them.
-//
-// Backport of upstream YYB-Go-Enhanced v0.3.1 ("修复 H5 隐式重放") and
-// v0.3.19 (#178: "已发出 H5 授权请求后的失败继续严格禁止重放").
 type H5AuthorizationAttemptError struct{ Cause error }
 
 func (e *H5AuthorizationAttemptError) Error() string { return e.Cause.Error() }
