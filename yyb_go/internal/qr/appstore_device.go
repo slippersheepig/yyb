@@ -2,6 +2,7 @@ package qr
 
 // 应用宝设备登记：扫码前连 subscribe 长连接，发 type=1 登记帧、
 // type=2 心跳 Ping、type=5 属性帧并等 Pong，回调完成前保持在线。
+// 设备身份（guid / qimei36）的分配与签发策略见 appstore_identity.go。
 
 import (
 	"bufio"
@@ -31,7 +32,6 @@ import (
 	"yyb_go/internal/protocol"
 )
 
-
 const (
 	appstoreSubscribeURL       = "wss://yybadaccessuse.3g.qq.com/pcyyb/subscribe"
 	appstoreRegisterTimeout    = 15 * time.Second
@@ -42,9 +42,6 @@ const (
 	appstoreSubscribeFrameType = 1
 	appstoreHeartbeatFrameType = 2
 	appstoreAttributeFrameType = 5
-
-	// 固定真实设备指纹，随机 qimei36 会被网关拒绝；可用 YYB_APPSTORE_QIMEI36 覆盖。
-	defaultAppstoreQimei36 = "40c13e04ccc4ffd286e095a9300015718618"
 )
 
 const (
@@ -65,7 +62,7 @@ var (
 type appstoreDevice struct {
 	GUID    string
 	Qimei36 string
-	Link *appstoreDeviceLink
+	Link    *appstoreDeviceLink
 }
 
 type appstoreDialOptions struct {
@@ -77,7 +74,7 @@ type appstoreDialOptions struct {
 var (
 	appstoreSubscribeURLVar    = appstoreSubscribeURL
 	appstoreSubscribeTLSConfig *tls.Config
-	openAppstoreLinkFn = openAppstoreLinkConn
+	openAppstoreLinkFn         = openAppstoreLinkConn
 )
 
 func normalizeAppstoreGUID(raw string) (string, error) {
@@ -113,13 +110,6 @@ func newAppstoreGUID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-func appstoreQimei36() string {
-	if v := normalizeAppstoreQimei36(os.Getenv("YYB_APPSTORE_QIMEI36")); v != "" {
-		return v
-	}
-	return defaultAppstoreQimei36
-}
-
 func subscribeProxyMode(opts appstoreDialOptions) string {
 	if strings.TrimSpace(opts.ProxyValue) != "" {
 		return "tcp-proxy"
@@ -140,6 +130,12 @@ func shortGUID(guid string) string {
 	return guid
 }
 
+// resolveAppstoreDevice 为当前扫码会话分配或复用设备身份，并保证返回的 qimei36
+// 与登记连接携带的值完全一致：
+//   - boundGUID 非空时复用账号既有 guid；其绑定的 qimei36 若缺失、为旧共享值
+//     （已风控）或非 PC 型，则为该 guid 重新签发；
+//   - boundGUID 为空时生成新的独立 guid 并签发 qimei36；
+//   - 配置了 YYB_APPSTORE_QIMEI36 时统一使用该自有真实设备值。
 func resolveAppstoreDevice(ctx context.Context, boundGUID, boundQimei string, opts appstoreDialOptions, ensureRegistered, offline bool) (appstoreDevice, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -158,8 +154,25 @@ func resolveAppstoreDevice(ctx context.Context, boundGUID, boundQimei string, op
 		}
 		guid = g
 	}
-	_ = boundQimei
-	qimei36 := appstoreQimei36()
+	qimei36 := ""
+	if strings.TrimSpace(boundGUID) != "" {
+		if profile := currentAppstoreProfile(); profile.Qimei36 != "" {
+			qimei36 = profile.Qimei36
+		} else if q := normalizeAppstoreQimei36(boundQimei); q != "" && !IsLegacySharedAppstoreQimei36(q) && IsPCAppstoreQimei36(q) {
+			qimei36 = q
+		}
+	}
+	if qimei36 == "" {
+		if offline {
+			qimei36 = derivedQimei36(guid)
+		} else {
+			minted, err := mintPCQimei36Fn(ctx, guid, qimeiProxyHTTPClient(opts.ProxyValue, opts.Timeout))
+			if err != nil {
+				return appstoreDevice{}, fmt.Errorf("签发应用宝设备 qimei36 失败: %w", err)
+			}
+			qimei36 = minted.Qimei36
+		}
+	}
 	if offline {
 		return appstoreDevice{GUID: guid, Qimei36: qimei36}, nil
 	}
@@ -211,21 +224,21 @@ type appstoreDeviceLink struct {
 }
 
 type appstoreLinkConn struct {
-	conn     net.Conn
-	br       *bufio.Reader
-	opts     appstoreDialOptions
-	guid     string
-	qimei36  string
-	writeMu  sync.Mutex
-	dead     chan struct{}
-	deadOnce sync.Once
-	err      error
-	pongCh chan struct{}
+	conn       net.Conn
+	br         *bufio.Reader
+	opts       appstoreDialOptions
+	guid       string
+	qimei36    string
+	writeMu    sync.Mutex
+	dead       chan struct{}
+	deadOnce   sync.Once
+	err        error
+	pongCh     chan struct{}
 	lastPongAt int64
 }
 
 func establishAppstoreLinkConn(ctx context.Context, guid, qimei36 string, opts appstoreDialOptions) (*appstoreLinkConn, error) {
-	c, err := dialAppstoreSubscribeLink(ctx, opts)
+	c, err := dialAppstoreSubscribeLink(ctx, guid, qimei36, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -508,48 +521,49 @@ func (c *appstoreLinkConn) waitPongSync() error {
 	return errors.New("subscribe 心跳应答帧数超出预期")
 }
 
+// appstoreEnvInstallTime 是属性帧上报的应用宝安装时间（固定值，与签发画像的宿主版本对齐）。
+const appstoreEnvInstallTime = 1797606535
+
+// appstoreAttributePayload 构造应用宝订阅通道的设备属性上报帧（type=5）。
 func appstoreAttributePayload(guid, qimei string, now time.Time) string {
-	ts := now.Unix()
-	if ts <= 0 {
-		ts = time.Now().Unix()
-	}
+	_ = now
 	payload := map[string]any{
 		"attr": map[string]any{
 			"env_info": map[string]any{
 				"abox_version":             "5.10.1399.1196",
-				"androws_version":          "5.10.7600.6722",
+				"androws_version":          "5.10.8300.6980",
 				"architecture":             "x64",
 				"architecture_machine":     "x64",
 				"client_type":              0,
-				"cpu_core_number":          8,
-				"cpu_model":                "Intel(R) Core(TM) i7 CPU",
-				"cpu_vendor":               "GenuineIntel",
+				"cpu_core_number":          28,
+				"cpu_model":                "Intel(R) Core(TM) i7-14700",
+				"cpu_vendor":               "Intel",
 				"directx_version":          "",
 				"graphics_model":           "",
-				"graphics_vendor":          "",
+				"graphics_vendor":          "UNKNOWN",
 				"guid":                     guid,
-				"hyperv_env_state":         0,
+				"hyperv_env_state":         1,
 				"hyperv_fix_reboot_state":  -2,
-				"hyperv_state":             0,
-				"image_version":            "5.10.7600.2878",
+				"hyperv_state":             1,
+				"image_version":            "5.10.8300.3027",
 				"is_auto_pre_download":     1,
 				"is_open_market":           1,
 				"is_support_hyperv":        1,
 				"locale":                   "zh-CN",
 				"login_openid":             "",
 				"login_type":               "",
-				"main_version":             "5.10.76.60",
-				"max_disk_size":            0,
+				"main_version":             "5.10.83.10",
+				"max_disk_size":            int64(307578544128),
 				"media_channel":            "2100100012",
 				"oem_type":                 0,
-				"physical_cpu_core_number": 8,
-				"physical_memory":          16,
+				"physical_cpu_core_number": 20,
+				"physical_memory":          32,
 				"qimei":                    qimei,
 				"region":                   "CN",
 				"system_version":           "10.0.26300",
 				"vt_state":                 1,
-				"yyb_install_time":         ts,
-				"yyb_open_time":            ts,
+				"yyb_install_time":         appstoreEnvInstallTime,
+				"yyb_open_time":            0,
 			},
 			"ext_info":            map[string]any{"cmd_attr": `{"window_status":"1"}`},
 			"installed_game_list": []any{},
@@ -764,7 +778,7 @@ func wsReadFrame(br *bufio.Reader) (byte, []byte, error) {
 	}
 }
 
-func dialAppstoreSubscribeLink(ctx context.Context, opts appstoreDialOptions) (*appstoreLinkConn, error) {
+func dialAppstoreSubscribeLink(ctx context.Context, guid, qimei36 string, opts appstoreDialOptions) (*appstoreLinkConn, error) {
 	if opts.Timeout <= 0 {
 		opts.Timeout = appstoreRegisterTimeout
 	}
@@ -776,7 +790,7 @@ func dialAppstoreSubscribeLink(ctx context.Context, opts appstoreDialOptions) (*
 	if err != nil {
 		return nil, err
 	}
-	br, err := wsHandshake(raw, u, opts.Timeout)
+	br, err := wsHandshake(raw, u, opts.Timeout, appstoreDeviceCookies(guid, qimei36))
 	if err != nil {
 		_ = raw.Close()
 		return nil, err
@@ -843,12 +857,23 @@ func dialAppstoreSubscribe(ctx context.Context, u *url.URL, opts appstoreDialOpt
 	return conn, nil
 }
 
-func wsHandshake(conn net.Conn, u *url.URL, timeout time.Duration) (*bufio.Reader, error) {
+// wsHandshake 完成 subscribe 的 WebSocket 握手；cookies 为与回调一致的设备身份
+// （guid / qimei36，配置了自有设备时附带灯塔 Cookie 与 yybClient-id）。
+func wsHandshake(conn net.Conn, u *url.URL, timeout time.Duration, cookies []appstoreDeviceCookie) (*bufio.Reader, error) {
 	keyBytes := make([]byte, 16)
 	if _, err := rand.Read(keyBytes); err != nil {
 		return nil, err
 	}
 	key := base64.StdEncoding.EncodeToString(keyBytes)
+
+	cookieHeader := ""
+	if len(cookies) > 0 {
+		parts := make([]string, 0, len(cookies))
+		for _, c := range cookies {
+			parts = append(parts, c.Name+"="+c.Value)
+		}
+		cookieHeader = "Cookie: " + strings.Join(parts, "; ") + "\r\n"
+	}
 
 	req := "GET " + u.RequestURI() + " HTTP/1.1\r\n" +
 		"Host: " + u.Host + "\r\n" +
@@ -856,7 +881,8 @@ func wsHandshake(conn net.Conn, u *url.URL, timeout time.Duration) (*bufio.Reade
 		"Connection: Upgrade\r\n" +
 		"Sec-WebSocket-Key: " + key + "\r\n" +
 		"Sec-WebSocket-Version: 13\r\n" +
-		"User-Agent: " + appstoreUserAgent + "\r\n\r\n"
+		"User-Agent: " + appstoreUserAgent + "\r\n" +
+		cookieHeader + "\r\n"
 	if _, err := conn.Write([]byte(req)); err != nil {
 		return nil, fmt.Errorf("发送握手失败: %w", err)
 	}
