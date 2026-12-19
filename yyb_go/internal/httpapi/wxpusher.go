@@ -177,7 +177,7 @@ func maskDisplayName(raw string) string {
 	return string(runes[0]) + strings.Repeat("*", starCount)
 }
 
-// ── WxPusher Upstream HTTP Calls ──────────────────────────────────────
+// ── WxPusher 服务端 HTTP 调用 ──────────────────────────────────────
 
 func (a *App) createWxPusherQR(ctx context.Context, accountID int64) (*wxPusherQRSession, error) {
 	if !a.wxPusherConfigured() {
@@ -350,7 +350,7 @@ func (a *App) sendWxPusherMessage(ctx context.Context, uids []string, summary, h
 		"appToken":      strings.TrimSpace(a.cfg.WxPusherAppToken),
 		"content":       htmlContent,
 		"summary":       summary,
-		"contentType":   2, // HTML inner body fragment (compatible with 2026-12-04 iframe=true detail page)
+		"contentType":   2, // HTML 正文片段（兼容 iframe=true 的详情页展示）
 		"uids":          cleanUIDs,
 		"verifyPayType": 0,
 	}
@@ -396,7 +396,7 @@ func (a *App) sendWxPusherMessage(ctx context.Context, uids []string, summary, h
 	return nil
 }
 
-// ── 2026-12-04 iframe-Isolated HTML Message Builders ──────────────────
+// ── iframe 隔离的 HTML 消息构造 ──────────────────
 // Rules per https://wxpusher.zjiecode.com/docs/message-detail-upgrade.html:
 //   1. Body inner fragment only (no <html>/<head>/<body>/<meta refresh>/<script>).
 //   2. All styles strictly scoped to elements inside .yyb-wxp-card; responsive width.
