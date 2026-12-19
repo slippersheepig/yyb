@@ -30,8 +30,6 @@ func (e *ShortlinkRejectedError) Error() string {
 // were written to any ShortLink target (DNS/TCP/proxy dial failure or a local
 // build error). Nothing reached WeChat, so the caller may still retry the
 // operation on another egress or after a session repair.
-// Backport of the upstream distinction between dial failures and post-send
-// failures (v0.3.1 "H5 隐式重放" / v0.3.13).
 type ShortlinkUnsentError struct{ Cause error }
 
 func (e *ShortlinkUnsentError) Error() string { return e.Cause.Error() }
