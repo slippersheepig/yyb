@@ -99,10 +99,10 @@ type Session struct {
 	Status             string
 	Error              string
 	authError          error
-	deviceLink *appstoreDeviceLink
-	mu        sync.Mutex
-	pollMu    sync.Mutex
-	confirmMu sync.Mutex
+	deviceLink         *appstoreDeviceLink
+	mu                 sync.Mutex
+	pollMu             sync.Mutex
+	confirmMu          sync.Mutex
 }
 
 func (s *Session) Age() time.Duration { return time.Since(s.CreatedAt) }
@@ -163,7 +163,7 @@ type Client struct {
 	timeout      time.Duration
 	proxyValue   string
 	loginBuffers *protocol.LoginBufferClient
-	offlineMint bool
+	offlineMint  bool
 }
 
 func NewClient(timeout time.Duration) *Client {
@@ -297,7 +297,8 @@ func (c *Client) CreateSessionForProductWithDevice(ctx context.Context, product,
 		clientGUID = device.GUID
 		qimei36 = device.Qimei36
 		if qimei36 == "" {
-			qimei36 = appstoreQimei36()
+			device.Link.Close()
+			return nil, fmt.Errorf("应用宝设备缺少 qimei36")
 		}
 		ua = appstoreUserAgent
 		oauth = "https://open.weixin.qq.com/connect/qrconnect?" + url.Values{
@@ -531,11 +532,11 @@ func exchangeAppstore(ctx context.Context, sess *Session) (protocol.LoginBufferC
 		return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{Reason: "缺少授权会话状态（state）"}
 	}
 	sess.ClientGUID, sess.State = guid, guid
-	qimei36 := strings.TrimSpace(sess.Qimei36)
+	qimei36 := normalizeAppstoreQimei36(sess.Qimei36)
 	if qimei36 == "" {
-		qimei36 = appstoreQimei36()
-		sess.Qimei36 = qimei36
+		return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{Reason: "应用宝会话缺少设备 qimei36"}
 	}
+	sess.Qimei36 = qimei36
 	cb := callbackURL + "?" + url.Values{
 		"login_type": {"WX"},
 		"code":       {sess.AuthorizeCode},
@@ -547,8 +548,9 @@ func exchangeAppstore(ctx context.Context, sess *Session) (protocol.LoginBufferC
 	}
 	req.Header.Set("User-Agent", appstoreUserAgent)
 	req.Header.Set("Referer", appstoreReferer)
-	req.AddCookie(&http.Cookie{Name: "guid", Value: guid})
-	req.AddCookie(&http.Cookie{Name: "qimei36", Value: qimei36})
+	for _, ck := range appstoreDeviceCookies(guid, qimei36) {
+		req.AddCookie(&http.Cookie{Name: ck.Name, Value: ck.Value})
+	}
 	trace := &httptrace.ClientTrace{
 		GotConn: func(info httptrace.GotConnInfo) {
 			if info.Conn != nil {
@@ -577,7 +579,7 @@ func exchangeAppstore(ctx context.Context, sess *Session) (protocol.LoginBufferC
 			}
 			_ = json.Unmarshal(body, &upstream)
 			if upstream.Code == -107 {
-				reason = "回调被拒绝（-107 RC_NO_AUTH_ERR：网关未认可本次授权上下文），账号未保存"
+				reason = "回调被拒绝（-107 RC_NO_AUTH_ERR：网关未认可本次授权上下文，常见原因为设备 qimei36 非真实 PC 型或与登记不一致），账号未保存"
 			} else {
 				reason = "回调被拒绝：设备 subscribe 长连接不在线或 guid 未登记，账号未保存"
 			}
