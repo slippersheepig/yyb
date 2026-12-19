@@ -130,8 +130,8 @@ func (p *Pool) GetH5Code(ctx context.Context, loginBuffer, appID, redirectURI, s
 	return p.run(ctx, loginBuffer, accountID, tcpProxy, func(ctx context.Context, st WmpfSession) (map[string]any, error) {
 		// Default directly to independent iLink GetA8Key (cmd 5112, /ilink/ilinkapp/mm/ilinkgeta8key)
 		// rather than sending a non-miniprogram Official Account AppID through wxaruntime_transfer
-		// (0x0b41 / cmd 1254) first, which PC YYB rejects at outer_transfer and risks upstream
-		// OAuth risk-control flags. Set YYB_H5_MODE=1254 or YYB_H5_MODE=auto to try cmd 1254 first.
+		// (0x0b41 / cmd 1254) first, which PC YYB rejects at outer_transfer and risks
+		// triggering WeChat's OAuth risk-control flags. Set YYB_H5_MODE=1254 or YYB_H5_MODE=auto to try cmd 1254 first.
 		if h5Mode != "1254" && h5Mode != "auto" {
 			return p.getH5CodeViaA8Key(ctx, st, appID, authURL, callback, resolvedScope, resolvedState)
 		}
@@ -151,7 +151,7 @@ func (p *Pool) GetH5Code(ctx context.Context, loginBuffer, appID, redirectURI, s
 			// rejection (-14, rejected before authorization ran) may be retried by
 			// the generic recovery path. Anything else may already have consumed
 			// the one-time authorization, so it is marked as an attempt and never
-			// replayed (upstream v0.3.1 / v0.3.19, #178).
+			// replayed.
 			return nil, wrapH5SendResult(err)
 		}
 		code, err := parseH5OAuthResult(reply, callback, resolvedState, 0)
@@ -159,7 +159,7 @@ func (p *Pool) GetH5Code(ctx context.Context, loginBuffer, appID, redirectURI, s
 			var h5Rej *ErrH5OAuthBusinessRejected
 			if h5Mode != "1254" && errors.As(err, &h5Rej) && h5Rej.Depth == 0 {
 				// Explicit business rejection without an issued code: safe to try the
-				// independent A8Key route once (upstream falls back on -12028).
+				// independent A8Key route once.
 				log.Printf("[pool] account %d H5 cmd=1254 rejected at outer_transfer (ret=%d), trying A8Key(5112) fallback", accountID, h5Rej.Ret)
 				a8Res, a8Err := p.getH5CodeViaA8Key(ctx, st, appID, authURL, callback, resolvedScope, resolvedState)
 				if a8Err == nil {
@@ -377,7 +377,7 @@ func (p *Pool) run(ctx context.Context, loginBuffer string, accountID int64, tcp
 		var slRej *ShortlinkRejectedError
 		var h5Attempt *H5AuthorizationAttemptError
 		// An H5 authorization that may already have been sent is never replayed on
-		// the direct egress (upstream v0.3.1: "授权发送后不再...删除缓存后切直连...再次发送").
+		// the direct egress.
 		if opErr == nil || effective == "" || !p.cfg.TCPProxyFallbackDirect || opErr.Error() == "wx.login returned empty code" || errors.As(opErr, &h5Rej) || errors.As(opErr, &a8Rej) || errors.As(opErr, &slRej) || errors.As(opErr, &h5Attempt) {
 			return res, opErr
 		}
@@ -587,7 +587,7 @@ func (p *Pool) loginAndSession(ctx context.Context, loginBuffer, openID, tcpProx
 		appSess, err := extractSession(mar)
 		if err != nil {
 			mc.close()
-			// 上游已明确返回 ManualAuthResponse 业务拒绝/无会话块，无需继续轮询全部 6 个 LongLink IP
+			// 微信服务端已明确返回 ManualAuthResponse 业务拒绝/无会话块，无需继续轮询全部 6 个 LongLink IP
 			if strings.Contains(err.Error(), "ManualAuthResponse") {
 				return WmpfSession{}, err
 			}
