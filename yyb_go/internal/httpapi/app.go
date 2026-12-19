@@ -546,7 +546,8 @@ func (a *App) handleQRRoot(w http.ResponseWriter, r *http.Request) {
 		boundGUID, boundQimei = accountDeviceIdentity(acc)
 	}
 	a.pruneQR()
-	ctx, cancel := context.WithTimeout(r.Context(), a.cfg.RequestTimeout+35*time.Second)
+	// 设备签发与登记耗时较长，不能随前端切页取消请求而中断，否则会出现间歇性 502。
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), a.cfg.RequestTimeout+35*time.Second)
 	defer cancel()
 	img, err := a.qr.GetQRCodeImageForProductWithDevice(ctx, resolvedProduct, boundGUID, boundQimei)
 	if err != nil {
