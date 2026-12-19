@@ -9,7 +9,7 @@ import (
 
 // TestAppstoreSubscribePingLive 会真实连接应用宝设备网关、发送登记帧并确认收到 ack，
 // 随后走一遍应用宝二维码生成流程（不含扫码），并确认登记长连接在回调前仍在线。
-// 用于部署环境验证出网连通性与 #202 风控要求；默认跳过，设置 YYB_LIVE_PROBE=1 后运行：
+// 用于部署环境验证出网连通性与设备登记链路；默认跳过，设置 YYB_LIVE_PROBE=1 后运行：
 //
 //	YYB_LIVE_PROBE=1 go test ./internal/qr -run TestAppstoreSubscribePingLive -v
 func TestAppstoreSubscribePingLive(t *testing.T) {
