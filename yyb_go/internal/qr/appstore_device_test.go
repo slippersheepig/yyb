@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -30,8 +31,26 @@ func newStubLink(guid, qimei36 string) *appstoreDeviceLink {
 	}
 }
 
+// stubMintedQimei36 按 guid 派生一个 PC 型（第 25-28 位为 3000）的测试用 qimei36。
+func stubMintedQimei36(guid string) string {
+	sum := sha1.Sum([]byte("test-qimei:" + guid))
+	h := hex.EncodeToString(sum[:18])
+	return h[:24] + "3000" + h[28:]
+}
+
+// stubMint 用确定性 PC 型 qimei36 替换 snowflake 签发，避免测试访问外网。
+func stubMint(t *testing.T) {
+	t.Helper()
+	origMint := mintPCQimei36Fn
+	mintPCQimei36Fn = func(_ context.Context, guid string, _ *http.Client) (*appstoreMintedQimei, error) {
+		return &appstoreMintedQimei{Qimei36: stubMintedQimei36(guid), GUID: guid}, nil
+	}
+	t.Cleanup(func() { mintPCQimei36Fn = origMint })
+}
+
 func stubAppstoreRegister(t *testing.T) func() []string {
 	t.Helper()
+	stubMint(t)
 	orig := openAppstoreLinkFn
 	var mu sync.Mutex
 	var recorded []string
@@ -51,9 +70,16 @@ func stubAppstoreRegister(t *testing.T) func() []string {
 
 func TestAppstoreDeviceNormalizationAndResolve(t *testing.T) {
 	const (
-		validGUID  = "3fe3a92a0f5c32debd8dc2f8df1c2192"
-		validQimei = "40c13e04ccc4ffd286e095a9300015718618"
+		validGUID    = "3fe3a92a0f5c32debd8dc2f8df1c2192"
+		legacyQimei  = "40c13e04ccc4ffd286e095a9300015718618"
+		validPCQimei = "40c13e04ccc4ffd286e095a9300015718600"
 	)
+	if !IsLegacySharedAppstoreQimei36(legacyQimei) || IsLegacySharedAppstoreQimei36(validPCQimei) {
+		t.Fatal("legacy shared qimei36 detection failed")
+	}
+	if !IsPCAppstoreQimei36(validPCQimei) || IsPCAppstoreQimei36("40c13e04ccc4ffd286e095a93000110001234") {
+		t.Fatal("PC-type qimei36 detection failed")
+	}
 
 	gotGUID, err := normalizeAppstoreGUID(" 3FE3A92A-0F5C-32DE-BD8D-C2F8DF1C2192 ")
 	if err != nil || gotGUID != validGUID {
@@ -64,7 +90,7 @@ func TestAppstoreDeviceNormalizationAndResolve(t *testing.T) {
 			t.Fatalf("expected error for malformed guid %q", bad)
 		}
 	}
-	if q := normalizeAppstoreQimei36(strings.ToUpper(validQimei)); q != validQimei {
+	if q := normalizeAppstoreQimei36(strings.ToUpper(validPCQimei)); q != validPCQimei {
 		t.Fatalf("normalizeAppstoreQimei36() = %q", q)
 	}
 
@@ -85,41 +111,53 @@ func TestAppstoreDeviceNormalizationAndResolve(t *testing.T) {
 		t.Fatalf("guid %q is not UUIDv4 (version nibble = %q)", dev1.GUID, dev1.GUID[12])
 	}
 	for _, dev := range []appstoreDevice{dev1, dev2} {
-		if dev.Qimei36 != validQimei || dev.Link == nil || dev.Link.qimei36 != dev.Qimei36 {
-			t.Fatalf("device = %+v, want fixed qimei36 %s bound to link", dev, validQimei)
+		want := stubMintedQimei36(dev.GUID)
+		if dev.Qimei36 != want || !IsPCAppstoreQimei36(dev.Qimei36) || dev.Link == nil || dev.Link.qimei36 != dev.Qimei36 {
+			t.Fatalf("device = %+v, want per-account PC qimei36 %s bound to link", dev, want)
 		}
 		dev.Link.Close()
 	}
 
-	reused, err := resolveAppstoreDevice(context.Background(), validGUID, validQimei, appstoreDialOptions{}, false, false)
+	// 账号绑定了旧共享值：必须为原 guid 重新签发，不能继续复用。
+	reused, err := resolveAppstoreDevice(context.Background(), validGUID, legacyQimei, appstoreDialOptions{}, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reused.GUID != validGUID || reused.Qimei36 != validQimei || reused.Link != nil {
+	if reused.GUID != validGUID || reused.Qimei36 != stubMintedQimei36(validGUID) || IsLegacySharedAppstoreQimei36(reused.Qimei36) || reused.Link != nil {
 		t.Fatalf("reused = %+v", reused)
 	}
 	if got := registered(); len(got) != 2 {
 		t.Fatalf("registered count = %d, want 2", len(got))
 	}
 
-	rereg, err := resolveAppstoreDevice(context.Background(), validGUID, validQimei, appstoreDialOptions{}, true, false)
+	// 账号绑定了合法 PC 型值：原样复用，不触发签发。
+	kept, err := resolveAppstoreDevice(context.Background(), validGUID, validPCQimei, appstoreDialOptions{}, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.Qimei36 != validPCQimei || kept.Link != nil {
+		t.Fatalf("kept = %+v", kept)
+	}
+
+	rereg, err := resolveAppstoreDevice(context.Background(), validGUID, validPCQimei, appstoreDialOptions{}, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := registered(); len(got) != 3 || got[2] != validGUID {
 		t.Fatalf("registered = %v, want 3rd entry %s", got, validGUID)
 	}
-	if rereg.Link == nil {
-		t.Fatal("bound device must be re-registered as an online link")
+	if rereg.Link == nil || rereg.Link.qimei36 != validPCQimei {
+		t.Fatal("bound device must be re-registered as an online link with its bound qimei36")
 	}
 	rereg.Link.Close()
 
-	noQimei, err := resolveAppstoreDevice(context.Background(), validGUID, "0123456789abcdef0123456789abcdef0123", appstoreDialOptions{}, true, false)
+	// 非 PC 型绑定值同样触发重新签发。
+	noQimei, err := resolveAppstoreDevice(context.Background(), validGUID, "0123456789abcdef0123456789abcdef1000", appstoreDialOptions{}, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if noQimei.Qimei36 != validQimei {
-		t.Fatalf("qimei36 = %q, want fixed %q", noQimei.Qimei36, validQimei)
+	if noQimei.Qimei36 != stubMintedQimei36(validGUID) {
+		t.Fatalf("qimei36 = %q, want minted %q", noQimei.Qimei36, stubMintedQimei36(validGUID))
 	}
 	noQimei.Link.Close()
 
@@ -310,6 +348,7 @@ func TestAppstoreSubscribeLinkRegistersAndStaysOpen(t *testing.T) {
 	origTLS := appstoreSubscribeTLSConfig
 	appstoreSubscribeTLSConfig = clientTLS
 	t.Cleanup(func() { appstoreSubscribeTLSConfig = origTLS })
+	stubMint(t)
 
 	dev, err := resolveAppstoreDevice(context.Background(), "", "", appstoreDialOptions{Timeout: 5 * time.Second}, true, false)
 	if err != nil {
@@ -327,8 +366,8 @@ func TestAppstoreSubscribeLinkRegistersAndStaysOpen(t *testing.T) {
 	if got[1].GUID != dev.GUID || got[1].Type != 5 {
 		t.Fatalf("attribute frame = %+v, want guid=%s type=5", got[1], dev.GUID)
 	}
-	if dev.Qimei36 != defaultAppstoreQimei36 {
-		t.Fatalf("qimei36 = %q, want fixed %q", dev.Qimei36, defaultAppstoreQimei36)
+	if dev.Qimei36 != stubMintedQimei36(dev.GUID) || !IsPCAppstoreQimei36(dev.Qimei36) {
+		t.Fatalf("qimei36 = %q, want per-account PC-type minted value", dev.Qimei36)
 	}
 
 	time.Sleep(300 * time.Millisecond)
@@ -366,6 +405,7 @@ func TestAppstoreLinkEnsureReconnects(t *testing.T) {
 	origTLS := appstoreSubscribeTLSConfig
 	appstoreSubscribeTLSConfig = clientTLS
 	t.Cleanup(func() { appstoreSubscribeTLSConfig = origTLS })
+	stubMint(t)
 
 	dev, err := resolveAppstoreDevice(context.Background(), "", "", appstoreDialOptions{Timeout: 5 * time.Second}, true, false)
 	if err != nil {
@@ -451,7 +491,7 @@ func TestClientResolveDeviceRegistersAndReuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bound.GUID != dev.GUID || bound.Qimei36 != defaultAppstoreQimei36 || bound.Link == nil {
+	if bound.GUID != dev.GUID || bound.Qimei36 != stubMintedQimei36(dev.GUID) || bound.Link == nil {
 		t.Fatalf("bound device = %+v", bound)
 	}
 	if got := calls(); len(got) != 1 || got[0] != dev.GUID {
