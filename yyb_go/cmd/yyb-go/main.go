@@ -78,17 +78,26 @@ func main() {
 	port := flag.Int("port", 8000, "listen port")
 	resourceRoot := flag.String("resource-root", filepath.Join(".", "resource"), "runtime resource directory")
 	dbFilename := flag.String("db", httpapi.DefaultDBFilename, "SQLite database filename under resource/db")
-	tcpProxy := flag.String("tcp-proxy", "", "optional TCP proxy: socks5://host:port or http-connect://host:port")
+	tcpProxy := flag.String("tcp-proxy", getEnvDefault("YYB_TCP_PROXY", ""), "optional TCP proxy: socks5://[user:pass@]host:port or http-connect://[user:pass@]host:port")
 	flag.Parse()
 
+	fallbackDirect := true
+	if raw := strings.ToLower(strings.TrimSpace(os.Getenv("YYB_TCP_PROXY_FALLBACK_DIRECT"))); raw == "0" || raw == "false" || raw == "no" || raw == "off" {
+		fallbackDirect = false
+	}
+
 	cfg := httpapi.Config{
-		ResourceRoot:      *resourceRoot,
-		DBFilename:        *dbFilename,
-		TCPProxy:          *tcpProxy,
-		SessionTTL:        getEnvDurationDefault("YYB_SESSION_TTL", 7*24*time.Hour),
-		KeepAliveInterval: getEnvDurationDefault("YYB_KEEPALIVE_INTERVAL", 2*time.Minute),
-		KeepAliveAhead:    getEnvDurationDefault("YYB_KEEPALIVE_AHEAD", 5*time.Minute),
-		RequestTimeout:    8 * time.Second,
+		ResourceRoot:           *resourceRoot,
+		DBFilename:             *dbFilename,
+		TCPProxy:               *tcpProxy,
+		TCPProxyFallbackDirect: fallbackDirect,
+		SessionTTL:             getEnvDurationDefault("YYB_SESSION_TTL", 7*24*time.Hour),
+		KeepAliveInterval:      getEnvDurationDefault("YYB_KEEPALIVE_INTERVAL", 2*time.Minute),
+		KeepAliveAhead:         getEnvDurationDefault("YYB_KEEPALIVE_AHEAD", 5*time.Minute),
+		AppstorePingInterval:   getEnvDurationDefault("YYB_APPSTORE_PING_INTERVAL", 300*time.Second),
+		AppstorePingTimeout:    getEnvDurationDefault("YYB_APPSTORE_PING_TIMEOUT", 15*time.Second),
+		CORSAllowOrigins:       os.Getenv("YYB_CORS_ALLOW_ORIGINS"),
+		RequestTimeout:         8 * time.Second,
 		AvatarTimeout:     10 * time.Second,
 		ScanTimeout:       180 * time.Second,
 		QRSessionTTL:      getEnvDurationDefault("YYB_QR_SESSION_TTL", 10*time.Minute),
