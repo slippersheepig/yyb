@@ -405,14 +405,27 @@ func (db *DB) ResolveAccount(ctx context.Context, ref string) (*WechatAccount, e
 	if err == nil || !errors.Is(err, sql.ErrNoRows) {
 		return acc, err
 	}
-	// Fallback: if an existing YYB account was upgraded in-place via PCMgr (keeping its
-	// original YYB OpenID), allow resolving by "pcmgr:<account_id>" as well.
-	if strings.HasPrefix(strings.ToLower(ref), "pcmgr:") {
+	// Fallback: if an existing account was upgraded in-place via PCMgr or QBBrowser
+	// (keeping its original OpenID), allow resolving by "pcmgr:<account_id>" or "qbbrowser:<openid>".
+	lowerRef := strings.ToLower(ref)
+	if strings.HasPrefix(lowerRef, "pcmgr:") {
 		wantID := strings.TrimSpace(ref[len("pcmgr:"):])
 		if wantID != "" {
 			if list, listErr := db.ListAccounts(ctx); listErr == nil {
 				for _, item := range list {
 					if pcmgrAccountIDString(item.Credentials) == wantID {
+						return item, nil
+					}
+				}
+			}
+		}
+	}
+	if strings.HasPrefix(lowerRef, "qbbrowser:") {
+		wantID := strings.TrimSpace(ref[len("qbbrowser:"):])
+		if wantID != "" {
+			if list, listErr := db.ListAccounts(ctx); listErr == nil {
+				for _, item := range list {
+					if qbbrowserIdentityString(item.Credentials) == wantID {
 						return item, nil
 					}
 				}
@@ -512,6 +525,23 @@ func pcmgrAccountIDString(creds map[string]any) string {
 	return ""
 }
 
+func qbbrowserIdentityString(creds map[string]any) string {
+	if creds == nil {
+		return ""
+	}
+	qb, ok := creds["qbbrowser"].(map[string]any)
+	if !ok || qb == nil {
+		return ""
+	}
+	if oid, ok := qb["openid"].(string); ok && strings.TrimSpace(oid) != "" {
+		return strings.TrimSpace(oid)
+	}
+	if uid, ok := qb["user_id"].(string); ok && strings.TrimSpace(uid) != "" {
+		return strings.TrimSpace(uid)
+	}
+	return ""
+}
+
 func extractAccountUnionID(acc *WechatAccount) string {
 	if acc == nil {
 		return ""
@@ -527,10 +557,12 @@ func extractAccountUnionID(acc *WechatAccount) string {
 		}
 	}
 	if acc.Credentials != nil {
-		if pc, ok := acc.Credentials["pcmgr"].(map[string]any); ok && pc != nil {
-			for _, k := range []string{"unionid", "unionId"} {
-				if s, ok := pc[k].(string); ok && strings.TrimSpace(s) != "" {
-					return strings.TrimSpace(s)
+		for _, subKey := range []string{"pcmgr", "qbbrowser"} {
+			if sub, ok := acc.Credentials[subKey].(map[string]any); ok && sub != nil {
+				for _, k := range []string{"unionid", "unionId"} {
+					if s, ok := sub[k].(string); ok && strings.TrimSpace(s) != "" {
+						return strings.TrimSpace(s)
+					}
 				}
 			}
 		}
@@ -719,7 +751,7 @@ func (db *DB) InvalidateAllSessions(ctx context.Context, accountID int64) error 
 }
 
 func (db *DB) PurgeExpiredSessions(ctx context.Context) (int64, error) {
-	res, err := db.sql.ExecContext(ctx, "DELETE FROM sessions WHERE expires_at<=?", time.Now().Unix())
+	res, err := db.sql.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at<=? AND session_blob NOT LIKE '%"auto_auth"%'`, time.Now().Unix())
 	if err != nil {
 		return 0, err
 	}
@@ -788,15 +820,31 @@ func (a *WechatAccount) ScanChannel() string {
 		return "appstore"
 	}
 	if a.Credentials != nil {
-		if p, ok := a.Credentials["provider"].(string); ok && strings.EqualFold(strings.TrimSpace(p), "pcmgr") {
-			return "pcmgr"
+		if p, ok := a.Credentials["provider"].(string); ok {
+			switch strings.ToLower(strings.TrimSpace(p)) {
+			case "pcmgr":
+				return "pcmgr"
+			case "gameassist":
+				return "gameassist"
+			case "qbbrowser":
+				return "qbbrowser"
+			case "appstore":
+				return "appstore"
+			}
 		}
 		if pc, ok := a.Credentials["pcmgr"].(map[string]any); ok && len(pc) > 0 {
 			return "pcmgr"
 		}
+		if qb, ok := a.Credentials["qbbrowser"].(map[string]any); ok && len(qb) > 0 {
+			return "qbbrowser"
+		}
 	}
-	if strings.HasPrefix(strings.ToLower(a.OpenID), "pcmgr:") {
+	lowerOpenID := strings.ToLower(a.OpenID)
+	if strings.HasPrefix(lowerOpenID, "pcmgr:") {
 		return "pcmgr"
+	}
+	if strings.HasPrefix(lowerOpenID, "qbbrowser:") {
+		return "qbbrowser"
 	}
 	return "appstore"
 }
