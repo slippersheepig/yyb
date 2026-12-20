@@ -51,6 +51,14 @@ type Config struct {
 	WebPass                string
 	WxGzhLink              string
 	WxGzhName              string
+	WxBindSecret           string
+	WxBindTTLDays          int
+	WxMpUpstreamURL        string
+	WxMpToken              string
+	WxMpAESKey             string
+	WxMpAppID              string
+	ScriptSchedulerEnabled bool
+	ScriptSummaryTimes     string
 	WxPusherAppToken       string
 	WxPusherAppName        string
 	WxPusherBaseURL        string
@@ -78,6 +86,7 @@ type App struct {
 	ualFailUntil           map[int64]time.Time
 	wxpSessions            map[int64]*wxPusherQRSession
 	wxpLastTest            map[int64]time.Time
+	runningScripts         map[string]bool
 }
 
 var swaggerDocsHandler = httpSwagger.Handler(
@@ -157,6 +166,7 @@ func NewApp(cfg Config) (*App, error) {
 		ualFailUntil:           map[int64]time.Time{},
 		wxpSessions:            map[int64]*wxPusherQRSession{},
 		wxpLastTest:            map[int64]time.Time{},
+		runningScripts:         map[string]bool{},
 		webAuth:                webAuth,
 		wxpSecret:              wxpSecret,
 	}, nil
@@ -549,6 +559,12 @@ func (a *App) Handler() http.Handler {
 	adminGroup.Any("/api/admin/accounts", gin.WrapF(a.handleAdminAccounts))
 	adminGroup.Any("/api/admin/accounts/refresh", gin.WrapF(a.handleAdminRefresh))
 	adminGroup.Any("/api/admin/accounts/delete", gin.WrapF(a.handleAdminDelete))
+	adminGroup.Any("/api/admin/accounts/unbind-gzh", gin.WrapF(a.handleAdminUnbindGzh))
+	adminGroup.Any("/api/admin/scripts", gin.WrapF(a.handleAdminScripts))
+	adminGroup.Any("/api/admin/scripts/toggle", gin.WrapF(a.handleAdminScriptToggle))
+	adminGroup.Any("/api/admin/scripts/sync", gin.WrapF(a.handleAdminScriptsSync))
+	adminGroup.Any("/api/admin/scripts/run", gin.WrapF(a.handleAdminScriptRun))
+	adminGroup.Any("/api/admin/scripts/flush-digest", gin.WrapF(a.handleAdminFlushDigest))
 
 	userGroup := router.Group("", a.RequireUserAuth())
 	userGroup.Any("/my", gin.WrapF(a.handleMy))
@@ -557,6 +573,7 @@ func (a *App) Handler() http.Handler {
 	userGroup.Any("/api/my/avatar", gin.WrapF(a.handleMyAvatar))
 	userGroup.Any("/api/my/jd-check", gin.WrapF(a.handleMyJdCheck))
 	userGroup.Any("/api/my/jd-cookie", gin.WrapF(a.handleMyJdCookie))
+	userGroup.Any("/api/my/scripts", gin.WrapF(a.handleMyScripts))
 	userGroup.Any("/api/my/wxpusher/status", gin.WrapF(a.handleMyWxPusherStatus))
 	userGroup.Any("/api/my/wxpusher/qrcode", gin.WrapF(a.handleMyWxPusherQRCode))
 	userGroup.Any("/api/my/wxpusher/bind", gin.WrapF(a.handleMyWxPusherBind))
@@ -566,7 +583,11 @@ func (a *App) Handler() http.Handler {
 	userGroup.Any("/api/wx/bind-status", gin.WrapF(a.handleWxBindStatus))
 
 	router.Any("/api/wxpusher/callback", gin.WrapF(a.handleWxPusherCallback))
+	router.Any("/api/wx/mp-proxy", gin.WrapF(a.handleWxMpProxy))
+	router.Any("/api/wx/mp-proxy/*subpath", gin.WrapF(a.handleWxMpProxy))
 	router.Any("/api/wx/bind", gin.WrapF(a.handleWxBind))
+	router.Any("/api/wx/renew", gin.WrapF(a.handleWxRenew))
+	router.Any("/api/wx/unbind", gin.WrapF(a.handleWxUnbind))
 	router.Any("/api/wx/pending", gin.WrapF(a.handleWxPending))
 
 	protected := router.Group("", a.authMiddleware())
@@ -2139,6 +2160,8 @@ func (a *App) handleAdminAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bindings, _ := a.db.ListWxPusherBindingsMap(r.Context())
+	gzhInfoMap, _ := a.db.ListGzhBindingSummaryMap(r.Context(), a.gzhBindTTLSeconds())
+	scriptCounts, _ := a.db.ListEnabledScriptCountsByAccount(r.Context())
 	out := make([]store.AccountPublic, 0, len(accounts))
 	for _, acc := range accounts {
 		pub := acc.Public()
@@ -2146,6 +2169,13 @@ func (a *App) handleAdminAccounts(w http.ResponseWriter, r *http.Request) {
 			pub.WxPusherBound = true
 			pub.WxPusherUID = store.MaskWxPusherUID(b.WxPusherUID)
 		}
+		if gInfo, ok := gzhInfoMap[acc.ID]; ok {
+			pub.GzhBound = gInfo.Active
+			pub.GzhExpired = gInfo.Expired
+			pub.GzhUnsubscribed = gInfo.Unsubscribed
+			pub.GzhExpireAt = gInfo.ExpireAt
+		}
+		pub.EnabledScripts = scriptCounts[acc.ID]
 		out = append(out, pub)
 	}
 	writeJSON(w, http.StatusOK, out)
