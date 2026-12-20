@@ -434,6 +434,10 @@
         <span class="s-label">已绑 WxPusher 推送</span>
         <span class="s-val" id="wxpCount" style="color:var(--primary)">-</span>
       </div>
+      <div class="stat-card">
+        <span class="s-label">已验证「3DS电影」</span>
+        <span class="s-val" id="gzhCount" style="color:var(--success)">-</span>
+      </div>
     </section>
 
     <section class="panel">
@@ -461,6 +465,7 @@
               <th>微信账号</th>
               <th>授权状态</th>
               <th>WxPusher 提醒</th>
+              <th>公众号 / 脚本</th>
               <th>UIN</th>
               <th>OpenID</th>
               <th>最近更新</th>
@@ -471,6 +476,37 @@
         </table>
       </div>
       <div class="empty-state" id="emptyState" style="display:none">暂无符合条件的账号记录</div>
+    </section>
+
+    <section class="panel" style="margin-top:20px">
+      <div class="panel-toolbar">
+        <div class="toolbar-left" style="flex-wrap:wrap;gap:10px">
+          <strong style="font-size:15px">🤖 微信小程序定时脚本管理（A2 执行器）</strong>
+          <span id="runnerHealthBadge" class="badge badge-muted">检测中…</span>
+          <span id="mpProxyBadge" class="badge badge-muted"></span>
+          <span id="scriptDigestHint" style="font-size:12px;color:var(--muted)"></span>
+        </div>
+        <div class="toolbar-right">
+          <button class="btn btn-outline btn-sm" id="syncScriptsBtn" type="button" onclick="syncUpstreamScripts()">⬇️ 同步上游脚本</button>
+          <button class="btn btn-outline btn-sm" id="flushDigestBtn" type="button" onclick="flushScriptDigests()">📨 立即汇总推送</button>
+        </div>
+      </div>
+      <div class="loading-state" id="scriptsLoading">正在加载脚本调度信息…</div>
+      <div class="table-wrap">
+        <table id="scriptsTable" style="display:none">
+          <thead>
+            <tr>
+              <th>脚本名称</th>
+              <th>定时计划（北京时间）</th>
+              <th>有效订阅用户</th>
+              <th>执行器状态</th>
+              <th>全局开关</th>
+              <th>管理员调试</th>
+            </tr>
+          </thead>
+          <tbody id="scriptsTbody"></tbody>
+        </table>
+      </div>
     </section>
   </main>
 
@@ -587,13 +623,15 @@
 
     function updateStats() {
       const total = accounts.length;
-      const alive = accounts.filter(a => (a.status || '') === 'alive').length;
+      const alive = accounts.filter(a => (a.status || '') === 'alive' || (a.status || '') === 'session_only').length;
       const expired = accounts.filter(a => (a.status || '') === 'expired').length;
       const wxp = accounts.filter(a => Boolean(a.wxpusher_bound)).length;
+      const gzh = accounts.filter(a => Boolean(a.gzh_bound)).length;
       $('totalCount').textContent = total;
       $('aliveCount').textContent = alive;
       $('expiredCount').textContent = expired;
       $('wxpCount').textContent = wxp;
+      if ($('gzhCount')) $('gzhCount').textContent = gzh;
     }
 
     function filteredAccounts() {
@@ -648,6 +686,20 @@
           ? `<span class="badge badge-blue">🔔 已绑定</span><div class="mono" style="font-size:11px;margin-top:3px;color:var(--muted)">${escapeHTML(a.wxpusher_uid || '')}</div>`
           : `<span class="badge badge-muted">未绑定</span>`;
 
+        let gzhCell = `<span class="badge badge-muted">未关注</span>`;
+        if (a.gzh_bound) {
+          let remainTxt = '';
+          if (a.gzh_expire_at && a.gzh_expire_at > nowSec) {
+            const leftDays = Math.max(1, Math.ceil((a.gzh_expire_at - nowSec) / 86400));
+            remainTxt = ` · 剩${leftDays}天`;
+          }
+          gzhCell = `<span class="badge badge-alive">✅ 已关注${remainTxt}</span><div style="font-size:11.5px;margin-top:3px;color:var(--muted)">已选 ${escapeHTML(a.enabled_scripts || 0)} 项 <button class="copy-mini" type="button" data-unbind-gzh-idx="${idx}">撤销</button></div>`;
+        } else if (a.gzh_unsubscribed) {
+          gzhCell = `<span class="badge badge-expired">🚫 已取关暂停</span><div style="font-size:11.5px;margin-top:3px;color:var(--muted)">保留 ${escapeHTML(a.enabled_scripts || 0)} 项 <button class="copy-mini" type="button" data-unbind-gzh-idx="${idx}">撤销</button></div>`;
+        } else if (a.gzh_expired) {
+          gzhCell = `<span class="badge badge-warn">⏳ 验证已到期</span><div style="font-size:11.5px;margin-top:3px;color:var(--muted)">暂停 ${escapeHTML(a.enabled_scripts || 0)} 项 <button class="copy-mini" type="button" data-unbind-gzh-idx="${idx}">撤销</button></div>`;
+        }
+
         const chMap = { pcmgr: '🛡️ 电脑管家', appstore: '📱 应用宝', gameassist: '🎮 手游助手', qbbrowser: '🌐 QQ浏览器' };
         const chLabel = chMap[a.scan_channel] || '📱 应用宝';
         const timeVal = formatTime(a.last_checked_at || a.updated_at || a.created_at);
@@ -666,6 +718,7 @@
           </td>
           <td>${stBadge}${riskTag}</td>
           <td>${wxpCell}</td>
+          <td>${gzhCell}</td>
           <td class="mono">${escapeHTML(a.uin || '—')}</td>
           <td>
             <span class="mono">${escapeHTML(a.openid)}</span>
@@ -689,6 +742,28 @@
         btn.addEventListener('click', () => {
           const item = list[Number(btn.getAttribute('data-del-idx'))];
           if (item) askDelete(item);
+        });
+      });
+      $('tbody').querySelectorAll('[data-unbind-gzh-idx]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const item = list[Number(btn.getAttribute('data-unbind-gzh-idx'))];
+          if (!item || !confirm(`确定要撤销「${item.nickname || item.openid}」的公众号关注验证状态吗？撤销后其小程序定时任务将自动暂停。`)) return;
+          try {
+            const r = await fetch('/api/admin/accounts/unbind-gzh', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: item.id })
+            });
+            const d = await r.json();
+            if (d.code === 0) {
+              showToast('已撤销该账号公众号验证状态');
+              await Promise.all([loadAccounts(), loadAdminScripts()]);
+            } else {
+              showToast(d.msg || '撤销失败', true);
+            }
+          } catch {
+            showToast('网络请求失败', true);
+          }
         });
       });
     }
@@ -767,8 +842,158 @@
       renderAccounts();
     });
 
+    async function loadAdminScripts() {
+      const loading = $('scriptsLoading');
+      const table = $('scriptsTable');
+      const tbody = $('scriptsTbody');
+      const badge = $('runnerHealthBadge');
+      const hint = $('scriptDigestHint');
+      if (!tbody) return;
+      try {
+        const r = await fetch('/api/admin/scripts');
+        if (r.status === 401) return;
+        const d = await r.json();
+        if (d.code !== 0) {
+          if (loading) loading.textContent = '加载脚本列表失败：' + (d.msg || '未知错误');
+          return;
+        }
+        const info = d.data || {};
+        if (hint) hint.textContent = info.summary_schedule || '';
+        const proxyBadge = $('mpProxyBadge');
+        if (proxyBadge) {
+          if (info.mp_proxy_enabled) {
+            proxyBadge.className = 'badge badge-alive';
+            proxyBadge.textContent = '🛡️ 实时取关代理已启用';
+          } else {
+            proxyBadge.className = 'badge badge-muted';
+            proxyBadge.textContent = info.gzh_ttl_days > 0 ? `⏱️ ${info.gzh_ttl_days}天周期复验` : '公众号回调未配代理';
+          }
+        }
+        if (badge) {
+          if (!info.runner_configured) {
+            badge.className = 'badge badge-warn';
+            badge.textContent = '⚠️ 未配置 AUTORPOST_URL';
+          } else if (info.runner_online) {
+            badge.className = 'badge badge-alive';
+            badge.textContent = '🟢 执行器在线';
+          } else {
+            badge.className = 'badge badge-expired';
+            badge.textContent = '🔴 执行器离线：' + (info.runner_error || '不可达');
+          }
+        }
+        const list = info.scripts || [];
+        if (loading) loading.style.display = 'none';
+        if (table) table.style.display = 'table';
+        tbody.innerHTML = list.map(s => {
+          const runnerCell = s.runner_available === true
+            ? `<span class="badge badge-alive">就绪 (${escapeHTML(s.runner_source || 'bundled')})</span><div class="mono" style="font-size:11px;color:var(--muted);margin-top:2px">${escapeHTML(s.runner_sha256 || '')}</div>`
+            : s.runner_available === false
+            ? `<span class="badge badge-expired">缺失依赖/文件</span><div style="font-size:11px;color:var(--danger);margin-top:2px">${escapeHTML((s.missing_deps || []).join(', ') || 'missing')}</div>`
+            : `<span class="badge badge-muted">—</span>`;
+          const toggleLabel = s.global_disabled ? '已暂停（点此启用）' : '运行中（点此暂停）';
+          const toggleCls = s.global_disabled ? 'btn btn-outline btn-sm' : 'btn btn-primary btn-sm';
+          return `<tr>
+            <td>
+              <div style="font-weight:700">${escapeHTML(s.name)} ${s.requires_phone ? '<span class="badge badge-warn" style="font-size:10.5px">需手机号</span>' : ''}</div>
+              <div class="mono" style="font-size:11px;color:var(--muted)">${escapeHTML(s.filename)} · ${escapeHTML(s.app_id)}</div>
+            </td>
+            <td style="font-size:12.5px">${escapeHTML(s.cron_desc)}</td>
+            <td><strong>${escapeHTML(s.enabled_users || 0)}</strong> 人</td>
+            <td>${runnerCell}</td>
+            <td>
+              <button class="${toggleCls}" type="button" onclick="toggleGlobalScript('${escapeHTML(s.key)}', ${!s.global_disabled})">${toggleLabel}</button>
+            </td>
+            <td>
+              <button class="btn btn-outline btn-sm" type="button" ${s.running || !info.runner_online ? 'disabled' : ''} onclick="adminRunScript('${escapeHTML(s.key)}', '${escapeHTML(s.name)}')">${s.running ? '⏳ 执行中…' : '▶ 触发一批'}</button>
+            </td>
+          </tr>`;
+        }).join('');
+      } catch {
+        if (loading) loading.textContent = '加载脚本列表异常';
+      }
+    }
+
+    async function toggleGlobalScript(key, disabled) {
+      try {
+        const r = await fetch('/api/admin/scripts/toggle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ script_key: key, disabled })
+        });
+        const d = await r.json();
+        if (d.code === 0) {
+          showToast(disabled ? '已全局暂停该脚本' : '已全局恢复该脚本');
+          await loadAdminScripts();
+        } else {
+          showToast(d.msg || '操作失败', true);
+        }
+      } catch {
+        showToast('网络请求失败', true);
+      }
+    }
+
+    async function syncUpstreamScripts() {
+      const btn = $('syncScriptsBtn');
+      if (btn) { btn.disabled = true; btn.textContent = '⏳ 正在拉取上游…'; }
+      try {
+        const r = await fetch('/api/admin/scripts/sync', { method: 'POST' });
+        const d = await r.json();
+        if (d.code === 0) {
+          const info = d.data || {};
+          showToast(`✅ 同步完成：更新 ${info.updated || 0} 个，失败 ${info.failed || 0} 个`, (info.failed || 0) > 0);
+          await loadAdminScripts();
+        } else {
+          showToast(d.msg || '同步失败', true);
+        }
+      } catch {
+        showToast('同步请求失败', true);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '⬇️ 同步上游脚本'; }
+      }
+    }
+
+    async function adminRunScript(key, name) {
+      if (!confirm(`确定立即为已订阅「${name}」的有效账号触发一次后台执行吗？`)) return;
+      try {
+        const r = await fetch('/api/admin/scripts/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ script_key: key, push_digest: false })
+        });
+        const d = await r.json();
+        if (d.code === 0) {
+          showToast(d.data.message || '已启动后台批次任务');
+          await loadAdminScripts();
+        } else {
+          showToast(d.msg || '启动失败', true);
+        }
+      } catch {
+        showToast('网络请求失败', true);
+      }
+    }
+
+    async function flushScriptDigests() {
+      const btn = $('flushDigestBtn');
+      if (btn) { btn.disabled = true; btn.textContent = '⏳ 推送中…'; }
+      try {
+        const r = await fetch('/api/admin/scripts/flush-digest', { method: 'POST' });
+        const d = await r.json();
+        if (d.code === 0) {
+          const info = d.data || {};
+          showToast(`📨 汇总推送完成：成功 ${info.pushed || 0}，跳过 ${info.skipped || 0}，失败 ${info.failed || 0}`);
+        } else {
+          showToast(d.msg || '推送失败', true);
+        }
+      } catch {
+        showToast('推送请求失败', true);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '📨 立即汇总推送'; }
+      }
+    }
+
     updateThemeBtn();
     loadAccounts();
+    loadAdminScripts();
   </script>
 </body>
 </html>
