@@ -643,6 +643,8 @@
       <div class="channel-switch" id="channelSwitch">
         <button class="channel-tab active" id="tabPcmgr" type="button" onclick="switchChannel('pcmgr')">🛡️ 电脑管家（推荐）</button>
         <button class="channel-tab" id="tabAppstore" type="button" onclick="switchChannel('appstore')">📱 应用宝通道</button>
+        <button class="channel-tab" id="tabGameassist" type="button" onclick="switchChannel('gameassist')">🎮 手游助手通道</button>
+        <button class="channel-tab" id="tabQbbrowser" type="button" onclick="switchChannel('qbbrowser')">🌐 QQ浏览器通道</button>
       </div>
       <div class="channel-hint" id="channelHint">
         当前使用腾讯电脑管家通道（约 30 天长效，旧账号重扫自动无缝合并并保留原绑定）
@@ -828,8 +830,13 @@
     const $ = id => document.getElementById(id);
     const QR_TTL_SEC = 115;
 
+    const _urlParams = new URLSearchParams(window.location.search);
+    const _initChannel = (_urlParams.get('channel') || _urlParams.get('product') || '').toLowerCase();
+    const _targetAccountRef = (_urlParams.get('ref') || _urlParams.get('account') || '').trim();
+    const _validChannels = ['pcmgr', 'appstore', 'gameassist', 'qbbrowser'];
+
     let currentSid = null;
-    let currentChannel = 'pcmgr';
+    let currentChannel = _validChannels.includes(_initChannel) ? _initChannel : 'pcmgr';
     let qrGenSeq = 0;
     let qrExpiresAtMs = 0;
     let cdTimer = null;
@@ -942,16 +949,39 @@
       });
     }
 
+    const CHANNEL_META = {
+      pcmgr: {
+        label: '电脑管家',
+        hint: '当前使用腾讯电脑管家通道（约 30 天长效，旧账号重扫自动无缝合并并保留原绑定）'
+      },
+      appstore: {
+        label: '应用宝',
+        hint: '当前使用腾讯应用宝通道（独立真实设备签发与常驻订阅，支持同账号安全续扫）'
+      },
+      gameassist: {
+        label: '手游助手',
+        hint: '当前使用腾讯手游助手通道（syzs v3 独立网关通道，旧账号重扫同样无缝合并）'
+      },
+      qbbrowser: {
+        label: 'QQ浏览器',
+        hint: '当前使用 QQ 浏览器独立扫码通道（PBProxy 授权链路，多通道互备防限流）'
+      }
+    };
+
     function updateChannelUI() {
-      const tabPc = $('tabPcmgr');
-      const tabApp = $('tabAppstore');
+      const tabs = {
+        pcmgr: $('tabPcmgr'),
+        appstore: $('tabAppstore'),
+        gameassist: $('tabGameassist'),
+        qbbrowser: $('tabQbbrowser')
+      };
+      Object.keys(tabs).forEach(k => {
+        if (tabs[k]) tabs[k].classList.toggle('active', currentChannel === k);
+      });
       const hint = $('channelHint');
-      if (tabPc) tabPc.classList.toggle('active', currentChannel === 'pcmgr');
-      if (tabApp) tabApp.classList.toggle('active', currentChannel === 'appstore');
       if (hint) {
-        hint.textContent = currentChannel === 'pcmgr'
-          ? '当前使用腾讯电脑管家通道（约 30 天长效，旧账号重扫自动无缝合并并保留原绑定）'
-          : '当前使用腾讯应用宝通道（已支持自动登记设备标识；如遇异常也可随时切回电脑管家通道）';
+        const meta = CHANNEL_META[currentChannel] || CHANNEL_META.pcmgr;
+        hint.textContent = meta.hint;
       }
     }
 
@@ -959,7 +989,8 @@
       if (isConfirming || ch === currentChannel) return;
       currentChannel = ch;
       updateChannelUI();
-      newQr('正在切换至' + (ch === 'pcmgr' ? '电脑管家' : '应用宝') + '通道…');
+      const meta = CHANNEL_META[ch] || { label: ch };
+      newQr('正在切换至' + meta.label + '通道…');
     }
 
     async function newQr(autoReason) {
@@ -977,7 +1008,11 @@
       $('countdown').textContent = '';
 
       try {
-        const r = await api('POST', '/qr?product=' + encodeURIComponent(currentChannel));
+        let qrUrl = '/qr?product=' + encodeURIComponent(currentChannel);
+        if (_targetAccountRef) {
+          qrUrl += '&ref=' + encodeURIComponent(_targetAccountRef);
+        }
+        const r = await api('POST', qrUrl);
         if (myGen !== qrGenSeq) return;
         currentSid = r.session_id;
         if (r.product) {
@@ -1182,6 +1217,7 @@
 
     $('refreshBtn').addEventListener('click', () => newQr());
     updateThemeBtn();
+    updateChannelUI();
     checkExistingSession();
     newQr();
   </script>
