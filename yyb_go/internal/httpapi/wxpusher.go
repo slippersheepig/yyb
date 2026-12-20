@@ -983,6 +983,26 @@ func (a *App) buildMyAccountPayload(ctx context.Context, acc *store.WechatAccoun
 		detail["wxpusher_source"] = binding.Source
 	}
 
+	gzhInfo, _ := a.db.GetGzhBindingInfo(ctx, acc.ID, a.gzhBindTTLSeconds())
+	pub.GzhBound = gzhInfo.Active
+	pub.GzhExpired = gzhInfo.Expired
+	pub.GzhUnsubscribed = gzhInfo.Unsubscribed
+	pub.GzhExpireAt = gzhInfo.ExpireAt
+	detail["gzh_bound"] = gzhInfo.Active
+	detail["gzh_expired"] = gzhInfo.Expired
+	detail["gzh_unsubscribed"] = gzhInfo.Unsubscribed
+	detail["gzh_ever_bound"] = gzhInfo.EverBound
+	detail["gzh_realtime_proxy"] = a.wxMpProxyEnabled()
+	detail["gzh_ttl_days"] = a.cfg.WxBindTTLDays
+	detail["gzh_name"] = a.cfg.WxGzhName
+	detail["gzh_link"] = a.cfg.WxGzhLink
+	if gzhInfo.BoundAt > 0 {
+		detail["gzh_bound_at"] = gzhInfo.BoundAt
+	}
+	if gzhInfo.ExpireAt > 0 {
+		detail["gzh_expire_at"] = gzhInfo.ExpireAt
+	}
+
 	if acc.Credentials != nil {
 		creds := protocol.CredentialsFromMap(acc.Credentials)
 		detail["scan_channel"] = acc.ScanChannel()
