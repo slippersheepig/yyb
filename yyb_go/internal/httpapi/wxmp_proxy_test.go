@@ -1,0 +1,171 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/xml"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"yyb_go/internal/store"
+)
+
+func TestWechatMPSignatureAndAESRoundTrip(t *testing.T) {
+	token := "my_secret_mp_token_123"
+	aesKey := "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG" // 43 chars
+	ts := "1766200000"
+	nonce := "987654321"
+	appID := "wx1234567890abcdef"
+
+	sig := computeWechatSHA1(token, ts, nonce)
+	if !verifyWechatSignature(token, sig, ts, nonce) {
+		t.Fatalf("expected valid WeChat signature")
+	}
+	if verifyWechatSignature(token, "deadbeef", ts, nonce) {
+		t.Fatalf("expected invalid WeChat signature to be rejected")
+	}
+
+	plain := buildWechatTextReplyXML("oUser123", "gh_3ds", "测试消息]]>防注入")
+	encXML, err := encryptWechatAES(aesKey, token, appID, plain, ts, nonce)
+	if err != nil {
+		t.Fatalf("encryptWechatAES failed: %v", err)
+	}
+	var env struct {
+		Encrypt      string `xml:"Encrypt"`
+		MsgSignature string `xml:"MsgSignature"`
+	}
+	if err := xml.Unmarshal(encXML, &env); err != nil {
+		t.Fatalf("unmarshal encrypted XML failed: %v", err)
+	}
+	if !verifyWechatMsgSignature(token, env.MsgSignature, ts, nonce, env.Encrypt) {
+		t.Fatalf("expected valid MsgSignature")
+	}
+	decPlain, decAppID, err := decryptWechatAES(aesKey, env.Encrypt)
+	if err != nil {
+		t.Fatalf("decryptWechatAES failed: %v", err)
+	}
+	if decAppID != appID {
+		t.Fatalf("appID mismatch: got %q want %q", decAppID, appID)
+	}
+	if string(decPlain) != string(plain) {
+		t.Fatalf("decrypted XML mismatch: got %q want %q", string(decPlain), string(plain))
+	}
+}
+
+func TestWxMpProxyTransparentForwardAndUnsubscribeRestore(t *testing.T) {
+	var upstreamForwarded []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		upstreamForwarded = append(upstreamForwarded, r.Method+":"+r.URL.RawQuery+":"+string(body))
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(r.URL.Query().Get("echostr")))
+			return
+		}
+		_, _ = w.Write([]byte("<xml><Content><![CDATA[sillygirl_movie_reply]]></Content></xml>"))
+	}))
+	defer upstream.Close()
+
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open in-memory db: %v", err)
+	}
+	defer db.Close()
+
+	ctx := context.Background()
+	statusAlive := "alive"
+	acc, err := db.UpsertAccount(ctx, "oYYBAcc1", "buf1", nil, nil, nil, nil, nil, &statusAlive)
+	if err != nil {
+		t.Fatalf("upsert account: %v", err)
+	}
+	if err := db.SetUserScriptPrefs(ctx, acc.ID, map[string]bool{"fzqd": true, "sfsy": true}); err != nil {
+		t.Fatalf("set script prefs: %v", err)
+	}
+
+	token := "mp_token_test"
+	app := &App{
+		cfg: Config{
+			WxGzhName:       "3DS电影",
+			WxMpUpstreamURL: upstream.URL + "/wxmp",
+			WxMpToken:       token,
+			WxBindTTLDays:   0,
+		},
+		db: db,
+	}
+
+	ts := "1766200100"
+	nonce := "112233"
+	sig := computeWechatSHA1(token, ts, nonce)
+
+	// 1. GET echostr forwards cleanly to SillyGirl
+	reqGet := httptest.NewRequest(http.MethodGet, "/api/wx/mp-proxy?signature="+sig+"&timestamp="+ts+"&nonce="+nonce+"&echostr=hello_wx", nil)
+	recGet := httptest.NewRecorder()
+	app.handleWxMpProxy(recGet, reqGet)
+	if recGet.Code != http.StatusOK || recGet.Body.String() != "hello_wx" {
+		t.Fatalf("unexpected GET echostr response: %d %q", recGet.Code, recGet.Body.String())
+	}
+
+	// 2. User binds directly via text message "yyb 绑定 <6位码>"
+	code, err := db.CreateBindCode(ctx, acc.ID)
+	if err != nil {
+		t.Fatalf("create bind code: %v", err)
+	}
+	bindXML := "<xml><ToUserName><![CDATA[gh_3ds]]></ToUserName><FromUserName><![CDATA[oFan_001]]></FromUserName><CreateTime>1766200101</CreateTime><MsgType><![CDATA[text]]></MsgType><Content><![CDATA[yyb 绑定 " + code + "]]></Content></xml>"
+	reqBind := httptest.NewRequest(http.MethodPost, "/api/wx/mp-proxy?signature="+sig+"&timestamp="+ts+"&nonce="+nonce, strings.NewReader(bindXML))
+	recBind := httptest.NewRecorder()
+	app.handleWxMpProxy(recBind, reqBind)
+	if recBind.Code != http.StatusOK || !strings.Contains(recBind.Body.String(), "绑定成功") {
+		t.Fatalf("expected direct bind reply, got %d %q", recBind.Code, recBind.Body.String())
+	}
+
+	eligible, _ := db.ListEligibleAccountsForScript(ctx, "fzqd", 0)
+	if len(eligible) != 1 {
+		t.Fatalf("expected 1 eligible account after bind, got %d", len(eligible))
+	}
+
+	// 3. Regular movie query forwards untouched to SillyGirl
+	movieXML := "<xml><ToUserName><![CDATA[gh_3ds]]></ToUserName><FromUserName><![CDATA[oFan_001]]></FromUserName><CreateTime>1766200102</CreateTime><MsgType><![CDATA[text]]></MsgType><Content><![CDATA[阿凡达]]></Content></xml>"
+	reqMovie := httptest.NewRequest(http.MethodPost, "/api/wx/mp-proxy?signature="+sig+"&timestamp="+ts+"&nonce="+nonce, strings.NewReader(movieXML))
+	recMovie := httptest.NewRecorder()
+	app.handleWxMpProxy(recMovie, reqMovie)
+	if !strings.Contains(recMovie.Body.String(), "sillygirl_movie_reply") {
+		t.Fatalf("expected transparent forward to SillyGirl, got %q", recMovie.Body.String())
+	}
+
+	// 4. Forged unsubscribe with bad signature MUST be rejected (403) without pausing user!
+	unsubXML := "<xml><ToUserName><![CDATA[gh_3ds]]></ToUserName><FromUserName><![CDATA[oFan_001]]></FromUserName><CreateTime>1766200103</CreateTime><MsgType><![CDATA[event]]></MsgType><Event><![CDATA[unsubscribe]]></Event></xml>"
+	reqForged := httptest.NewRequest(http.MethodPost, "/api/wx/mp-proxy?signature=badbad&timestamp="+ts+"&nonce="+nonce, strings.NewReader(unsubXML))
+	recForged := httptest.NewRecorder()
+	app.handleWxMpProxy(recForged, reqForged)
+	if recForged.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on forged signature, got %d", recForged.Code)
+	}
+	eligible, _ = db.ListEligibleAccountsForScript(ctx, "fzqd", 0)
+	if len(eligible) != 1 {
+		t.Fatalf("forged unsubscribe must not affect eligible accounts")
+	}
+
+	// 5. Authentic Event=unsubscribe immediately pauses user's scripts while preserving prefs!
+	reqUnsub := httptest.NewRequest(http.MethodPost, "/api/wx/mp-proxy?signature="+sig+"&timestamp="+ts+"&nonce="+nonce, strings.NewReader(unsubXML))
+	recUnsub := httptest.NewRecorder()
+	app.handleWxMpProxy(recUnsub, reqUnsub)
+	eligible, _ = db.ListEligibleAccountsForScript(ctx, "fzqd", 0)
+	if len(eligible) != 0 {
+		t.Fatalf("expected 0 eligible accounts after real unsubscribe, got %d", len(eligible))
+	}
+	info, _ := db.GetGzhBindingInfo(ctx, acc.ID, 0)
+	if !info.Unsubscribed || info.Active {
+		t.Fatalf("expected Unsubscribed=true Active=false, got %+v", info)
+	}
+
+	// 6. Authentic Event=subscribe automatically restores the user's preserved scripts!
+	subXML := "<xml><ToUserName><![CDATA[gh_3ds]]></ToUserName><FromUserName><![CDATA[oFan_001]]></FromUserName><CreateTime>1766200105</CreateTime><MsgType><![CDATA[event]]></MsgType><Event><![CDATA[subscribe]]></Event></xml>"
+	reqSub := httptest.NewRequest(http.MethodPost, "/api/wx/mp-proxy?signature="+sig+"&timestamp="+ts+"&nonce="+nonce, strings.NewReader(subXML))
+	recSub := httptest.NewRecorder()
+	app.handleWxMpProxy(recSub, reqSub)
+	eligible, _ = db.ListEligibleAccountsForScript(ctx, "fzqd", 0)
+	if len(eligible) != 1 {
+		t.Fatalf("expected 1 eligible account auto-restored on re-subscribe, got %d", len(eligible))
+	}
+}
