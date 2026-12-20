@@ -86,6 +86,31 @@ func main() {
 		fallbackDirect = false
 	}
 
+	scriptSchedulerEnabled := true
+	if raw := strings.ToLower(strings.TrimSpace(os.Getenv("YYB_SCRIPT_SCHEDULER_ENABLED"))); raw == "0" || raw == "false" || raw == "no" || raw == "off" {
+		scriptSchedulerEnabled = false
+	}
+
+	wxMpUpstreamURL := strings.TrimSpace(os.Getenv("YYB_WX_MP_UPSTREAM_URL"))
+	wxMpToken := strings.TrimSpace(os.Getenv("YYB_WX_MP_TOKEN"))
+	wxMpAESKey := strings.TrimSpace(os.Getenv("YYB_WX_MP_AES_KEY"))
+	wxMpAppID := strings.TrimSpace(os.Getenv("YYB_WX_MP_APPID"))
+
+	// When transparent WeChat MP proxy / official callback is active, we receive real-time
+	// unsubscribe events natively, so default TTL is 0 (permanent while subscribed, zero friction!).
+	// Without proxy, default to 30-day periodic re-verification unless explicitly overridden.
+	wxBindTTLDays := 30
+	if wxMpUpstreamURL != "" || wxMpToken != "" {
+		wxBindTTLDays = 0
+	}
+	if raw := strings.TrimSpace(os.Getenv("YYB_WX_BIND_TTL_DAYS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			wxBindTTLDays = n
+		} else {
+			log.Printf("[main] invalid YYB_WX_BIND_TTL_DAYS=%q, using default %d", raw, wxBindTTLDays)
+		}
+	}
+
 	cfg := httpapi.Config{
 		ResourceRoot:           *resourceRoot,
 		DBFilename:             *dbFilename,
@@ -107,9 +132,17 @@ func main() {
 		TGAdminIDs:        parseAdminIDs(os.Getenv("TG_ADMIN_IDS")),
 		WebUser:           os.Getenv("YYB_WEB_USER"),
 		WebPass:           os.Getenv("YYB_WEB_PASS"),
-		WxGzhLink:         getEnvDefault("YYB_WX_GZH_LINK", "/static/gzh.png"),
-		WxGzhName:         getEnvDefault("YYB_WX_GZH_NAME", "3DS电影"),
-		WxPusherAppToken:  strings.TrimSpace(os.Getenv("WXPUSHER_APP_TOKEN")),
+		WxGzhLink:              getEnvDefault("YYB_WX_GZH_LINK", "/static/gzh.png"),
+		WxGzhName:              getEnvDefault("YYB_WX_GZH_NAME", "3DS电影"),
+		WxBindSecret:           strings.TrimSpace(os.Getenv("YYB_WX_BIND_SECRET")),
+		WxBindTTLDays:          wxBindTTLDays,
+		WxMpUpstreamURL:        wxMpUpstreamURL,
+		WxMpToken:              wxMpToken,
+		WxMpAESKey:             wxMpAESKey,
+		WxMpAppID:              wxMpAppID,
+		ScriptSchedulerEnabled: scriptSchedulerEnabled,
+		ScriptSummaryTimes:     getEnvDefault("YYB_SCRIPT_SUMMARY_TIMES", "09:15,13:00,23:45"),
+		WxPusherAppToken:       strings.TrimSpace(os.Getenv("WXPUSHER_APP_TOKEN")),
 		WxPusherAppName:   getEnvDefault("WXPUSHER_APP_NAME", "YYB 消息通知"),
 		WxPusherBaseURL:   strings.TrimRight(getEnvDefault("WXPUSHER_BASE_URL", "https://wxpusher.zjiecode.com"), "/"),
 		AutopostURL:       os.Getenv("AUTORPOST_URL"),
@@ -148,9 +181,10 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	// Start background auto-refresh for credential renewal.
+	// Start background auto-refresh for credential renewal & scheduled MiniProgram scripts.
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	go app.StartAutoRefresh(bgCtx)
+	go app.StartScriptScheduler(bgCtx)
 
 	go func() {
 		log.Printf("YYB Go service listening on http://%s", addr)
