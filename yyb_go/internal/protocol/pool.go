@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,7 +18,10 @@ import (
 	"yyb_go/internal/store"
 )
 
-const pskRenewMarginSeconds int64 = 60
+const (
+	pskRenewMarginSeconds int64 = 60
+	defaultFreshWindow          = 2 * time.Minute
+)
 
 type Config struct {
 	ShortlinkTimeout        time.Duration
@@ -45,7 +50,9 @@ type WmpfSession struct {
 	Session          AppSession
 	AutoAuth         AutoAuthState
 	PSK              pskEntry
+	RefreshPSK       pskEntry
 	ShortlinkTargets []Target
+	AuthRotatedAt    int64
 	CreatedAt        time.Time
 	TCPProxy         string
 }
@@ -55,9 +62,12 @@ type Pool struct {
 	db         *store.DB
 	deviceSeed string
 
-	mu       sync.Mutex
-	locks    map[string]*sync.Mutex
-	nextSlot map[int64]time.Time
+	mu           sync.Mutex
+	locks        map[string]*sync.Mutex
+	codeLocks    map[int64]chan struct{}
+	nextSlot     map[int64]time.Time
+	verifiedAt   map[string]time.Time
+	staleStrikes map[string]int
 
 	loginSem     chan struct{}
 	shortlinkSem chan struct{}
@@ -92,10 +102,60 @@ func NewPool(cfg Config, db *store.DB) *Pool {
 		db:           db,
 		deviceSeed:   seed,
 		locks:        map[string]*sync.Mutex{},
+		codeLocks:    map[int64]chan struct{}{},
 		nextSlot:     map[int64]time.Time{},
+		verifiedAt:   map[string]time.Time{},
+		staleStrikes: map[string]int{},
 		loginSem:     make(chan struct{}, cfg.MaxLoginConcurrency),
 		shortlinkSem: make(chan struct{}, cfg.MaxShortlinkConcurrency),
 	}
+}
+
+func (p *Pool) routeKey(accountID int64, tcpProxy string) string {
+	return fmt.Sprintf("%d\x00%s", accountID, effectiveProxy(tcpProxy, p.cfg.TCPProxy))
+}
+
+func (p *Pool) recordVerifiedSession(accountID int64, tcpProxy string) {
+	if accountID <= 0 {
+		return
+	}
+	key := p.routeKey(accountID, tcpProxy)
+	p.mu.Lock()
+	p.verifiedAt[key] = time.Now()
+	delete(p.staleStrikes, key)
+	p.mu.Unlock()
+}
+
+func (p *Pool) clearStaleStrikes(accountID int64, tcpProxy string) {
+	if accountID <= 0 {
+		return
+	}
+	key := p.routeKey(accountID, tcpProxy)
+	p.mu.Lock()
+	delete(p.staleStrikes, key)
+	p.mu.Unlock()
+}
+
+// ShouldHoldFreshSessionOnAppReject reports whether an authenticated ShortLink
+// application -14 should hold off from tearing down or rebuilding the session:
+// if the session succeeded within defaultFreshWindow (2m) and this is only the
+// first transient -14, keep the session intact; on repeated -14 strikes or an
+// unverified/old session, allow recovery escalation.
+func (p *Pool) ShouldHoldFreshSessionOnAppReject(accountID int64, tcpProxy string) bool {
+	if accountID <= 0 {
+		return false
+	}
+	key := p.routeKey(accountID, tcpProxy)
+	now := time.Now()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.staleStrikes[key]++
+	strikes := p.staleStrikes[key]
+	lastVerified, ok := p.verifiedAt[key]
+	if ok && now.Sub(lastVerified) < defaultFreshWindow && strikes <= 1 {
+		return true
+	}
+	return false
 }
 
 func (p *Pool) GetCode(ctx context.Context, loginBuffer, appID string, accountID int64, tcpProxy string) (map[string]any, error) {
@@ -109,13 +169,15 @@ func (p *Pool) GetCode(ctx context.Context, loginBuffer, appID string, accountID
 		if err != nil {
 			return nil, err
 		}
-		code, _, err := p.sendEnvelope(ctx, st, envelope)
+		_, resp, err := p.sendEnvelope(ctx, st, envelope)
 		if err != nil {
 			return nil, err
 		}
-		if len(code) == 0 {
-			return nil, fmt.Errorf("wx.login returned empty code")
+		code, err := parseLoginCodeResponse(resp)
+		if err != nil {
+			return nil, err
 		}
+		p.recordVerifiedSession(accountID, st.TCPProxy)
 		return map[string]any{"code": string(code), "errMsg": "login:ok"}, nil
 	})
 }
@@ -128,12 +190,12 @@ func (p *Pool) GetH5Code(ctx context.Context, loginBuffer, appID, redirectURI, s
 	authURL := strings.TrimSuffix(fullURL, "#wechat_redirect")
 	h5Mode := strings.ToLower(strings.TrimSpace(os.Getenv("YYB_H5_MODE")))
 	return p.run(ctx, loginBuffer, accountID, tcpProxy, func(ctx context.Context, st WmpfSession) (map[string]any, error) {
-		// Default directly to independent iLink GetA8Key (cmd 5112, /ilink/ilinkapp/mm/ilinkgeta8key)
-		// rather than sending a non-miniprogram Official Account AppID through wxaruntime_transfer
-		// (0x0b41 / cmd 1254) first, which PC YYB rejects at outer_transfer and risks
-		// triggering WeChat's OAuth risk-control flags. Set YYB_H5_MODE=1254 or YYB_H5_MODE=auto to try cmd 1254 first.
 		if h5Mode != "1254" && h5Mode != "auto" {
-			return p.getH5CodeViaA8Key(ctx, st, appID, authURL, callback, resolvedScope, resolvedState)
+			res, a8Err := p.getH5CodeViaA8Key(ctx, st, appID, authURL, callback, resolvedScope, resolvedState)
+			if a8Err == nil {
+				p.recordVerifiedSession(accountID, st.TCPProxy)
+			}
+			return res, a8Err
 		}
 		hostAppID := st.Session.HostAppID
 		if len(hostAppID) == 0 {
@@ -145,30 +207,25 @@ func (p *Pool) GetH5Code(ctx context.Context, loginBuffer, appID, redirectURI, s
 		if err != nil {
 			return nil, err
 		}
-		_, reply, err := p.sendEnvelope(ctx, st, envelope)
+		_, reply, err := p.sendEnvelopeWithReplay(ctx, st, envelope, false)
 		if err != nil {
-			// Only a pre-send dial failure or an authenticated application
-			// rejection (-14, rejected before authorization ran) may be retried by
-			// the generic recovery path. Anything else may already have consumed
-			// the one-time authorization, so it is marked as an attempt and never
-			// replayed.
 			return nil, wrapH5SendResult(err)
 		}
 		code, err := parseH5OAuthResult(reply, callback, resolvedState, 0)
 		if err != nil {
 			var h5Rej *ErrH5OAuthBusinessRejected
 			if h5Mode != "1254" && errors.As(err, &h5Rej) && h5Rej.Depth == 0 {
-				// Explicit business rejection without an issued code: safe to try the
-				// independent A8Key route once.
 				log.Printf("[pool] account %d H5 cmd=1254 rejected at outer_transfer (ret=%d), trying A8Key(5112) fallback", accountID, h5Rej.Ret)
 				a8Res, a8Err := p.getH5CodeViaA8Key(ctx, st, appID, authURL, callback, resolvedScope, resolvedState)
 				if a8Err == nil {
+					p.recordVerifiedSession(accountID, st.TCPProxy)
 					return a8Res, nil
 				}
 				return nil, &H5AuthorizationAttemptError{Cause: fmt.Errorf("%w; a8key fallback: %w", err, a8Err)}
 			}
 			return nil, &H5AuthorizationAttemptError{Cause: err}
 		}
+		p.recordVerifiedSession(accountID, st.TCPProxy)
 		return map[string]any{
 			"code":         code,
 			"appid":        appID,
@@ -191,6 +248,7 @@ func (p *Pool) GetPhoneNumber(ctx context.Context, loginBuffer, appID string, ac
 		if err != nil {
 			return nil, err
 		}
+		p.recordVerifiedSession(accountID, st.TCPProxy)
 		return parseRawResponse(code, resp), nil
 	})
 }
@@ -209,12 +267,15 @@ func (p *Pool) OperateWXData(ctx context.Context, loginBuffer, appID string, pay
 		if err != nil {
 			return nil, err
 		}
+		p.recordVerifiedSession(accountID, st.TCPProxy)
 		return parseRawResponse(code, resp), nil
 	})
 }
 
 func (p *Pool) Invalidate(ctx context.Context, accountID int64, tcpProxy string) error {
-	return p.db.InvalidateSession(ctx, accountID, effectiveProxy(tcpProxy, p.cfg.TCPProxy))
+	effective := effectiveProxy(tcpProxy, p.cfg.TCPProxy)
+	p.clearStaleStrikes(accountID, effective)
+	return p.db.InvalidateSession(ctx, accountID, effective)
 }
 
 func (p *Pool) CheckLiveness(ctx context.Context, loginBuffer string, accountID int64, tcpProxy string) error {
@@ -240,6 +301,10 @@ func (p *Pool) WarmupLoginBuffer(ctx context.Context, loginBuffer, seedOpenID, t
 // SaveWarmedSession persists a WmpfSession produced by WarmupLoginBuffer onto accountID.
 func (p *Pool) SaveWarmedSession(ctx context.Context, accountID int64, st WmpfSession, tcpProxy string) error {
 	effective := effectiveProxy(tcpProxy, p.cfg.TCPProxy)
+	st.TCPProxy = effective
+	if st.AuthRotatedAt <= 0 {
+		st.AuthRotatedAt = time.Now().Unix()
+	}
 	uin := st.Session.UIN
 	if uin > 0 {
 		_ = p.db.SetAccountUIN(ctx, accountID, uin)
@@ -248,6 +313,7 @@ func (p *Pool) SaveWarmedSession(ctx context.Context, accountID int64, st WmpfSe
 	if err := p.db.PutSession(ctx, accountID, &uin, st.toBlob(), expiresAt, effective); err != nil {
 		return err
 	}
+	p.recordVerifiedSession(accountID, effective)
 	log.Printf("[pool] account %d ManualAuth warmed up (uin=%d, host=%s, psk_lifetime=%ds)", accountID, uin, string(st.Session.HostAppID), st.PSK.Lifetime)
 	return nil
 }
@@ -272,8 +338,7 @@ func (p *Pool) RefreshSessionPSK(ctx context.Context, accountID int64, tcpProxy 
 }
 
 // KeepSessionFresh ensures an active account has a cached WmpfSession and proactively
-// renews the outer MMTLS PSK when it is within renewBefore of expiring, without
-// touching WeChat when the existing PSK still has plenty of lifetime left.
+// renews the outer MMTLS PSK when it is within renewBefore of expiring.
 func (p *Pool) KeepSessionFresh(ctx context.Context, loginBuffer string, accountID int64, tcpProxy string, renewBefore time.Duration) error {
 	effective := effectiveProxy(tcpProxy, p.cfg.TCPProxy)
 	row, err := p.db.GetSessionAny(ctx, accountID, effective)
@@ -316,7 +381,6 @@ func (p *Pool) KeepSessionFresh(ctx context.Context, loginBuffer string, account
 	}
 	now = time.Now().Unix()
 	if st.PSK.PreSharedKey != "" && st.PSK.TicketEntry != "" && st.PSK.ExpiredAt > now+margin {
-		// PSK itself is still fresh; just extend the local DB expires_at if it was capped earlier.
 		uin := st.Session.UIN
 		return p.db.PutSession(ctx, accountID, &uin, st.toBlob(), sessionExpiresAt(st, p.cfg.SessionTTL), effective)
 	}
@@ -348,7 +412,8 @@ func (p *Pool) paceAccount(ctx context.Context, accountID int64) error {
 	if next, ok := p.nextSlot[accountID]; ok && next.After(now) {
 		target = next
 	}
-	p.nextSlot[accountID] = target.Add(gap)
+	reservedEnd := target.Add(gap)
+	p.nextSlot[accountID] = reservedEnd
 	p.mu.Unlock()
 	wait := time.Until(target)
 	if wait <= 0 {
@@ -358,13 +423,44 @@ func (p *Pool) paceAccount(ctx context.Context, accountID int64) error {
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
+		// Release the reserved slot if no later waiter queued behind us so
+		// cancelled requests never accumulate artificial backoff.
+		p.mu.Lock()
+		if cur, ok := p.nextSlot[accountID]; ok && cur.Equal(reservedEnd) {
+			if target.After(time.Now()) {
+				p.nextSlot[accountID] = target
+			} else {
+				delete(p.nextSlot, accountID)
+			}
+		}
+		p.mu.Unlock()
 		return ctx.Err()
 	case <-timer.C:
 		return nil
 	}
 }
 
+func (p *Pool) codeLockFor(accountID int64) chan struct{} {
+	if accountID <= 0 {
+		return make(chan struct{}, 1)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if ch, ok := p.codeLocks[accountID]; ok {
+		return ch
+	}
+	ch := make(chan struct{}, 1)
+	p.codeLocks[accountID] = ch
+	return ch
+}
+
 func (p *Pool) run(ctx context.Context, loginBuffer string, accountID int64, tcpProxy string, op func(context.Context, WmpfSession) (map[string]any, error)) (map[string]any, error) {
+	codeLock := p.codeLockFor(accountID)
+	if err := acquire(ctx, codeLock); err != nil {
+		return nil, err
+	}
+	defer release(codeLock)
+
 	if err := p.paceAccount(ctx, accountID); err != nil {
 		return nil, err
 	}
@@ -372,19 +468,23 @@ func (p *Pool) run(ctx context.Context, loginBuffer string, accountID int64, tcp
 	st, err := p.state(ctx, loginBuffer, accountID, effective)
 	if err == nil {
 		res, opErr := op(ctx, st)
-		var h5Rej *ErrH5OAuthBusinessRejected
-		var a8Rej *ErrH5A8KeyBusinessRejected
 		var slRej *ShortlinkRejectedError
 		var h5Attempt *H5AuthorizationAttemptError
-		// An H5 authorization that may already have been sent is never replayed on
-		// the direct egress.
-		if opErr == nil || effective == "" || !p.cfg.TCPProxyFallbackDirect || opErr.Error() == "wx.login returned empty code" || errors.As(opErr, &h5Rej) || errors.As(opErr, &a8Rej) || errors.As(opErr, &slRej) || errors.As(opErr, &h5Attempt) {
+		if opErr == nil ||
+			effective == "" ||
+			!p.cfg.TCPProxyFallbackDirect ||
+			IsBusinessResponseRejection(opErr) ||
+			errors.Is(opErr, ErrLoginCodeUnavailable) ||
+			errors.Is(opErr, ErrLoginCodeMalformed) ||
+			errors.As(opErr, &slRej) ||
+			errors.As(opErr, &h5Attempt) {
 			return res, opErr
 		}
 		_ = p.Invalidate(ctx, accountID, effective)
 		err = opErr
 	}
-	if effective != "" && p.cfg.TCPProxyFallbackDirect && (err == nil || !strings.Contains(err.Error(), "ManualAuthResponse")) {
+	var manualRej *ManualAuthRejectedError
+	if effective != "" && p.cfg.TCPProxyFallbackDirect && (err == nil || (!errors.As(err, &manualRej) && !strings.Contains(err.Error(), "ManualAuthResponse"))) {
 		st, err = p.state(ctx, loginBuffer, accountID, "")
 		if err != nil {
 			return nil, err
@@ -416,13 +516,10 @@ func (p *Pool) state(ctx context.Context, loginBuffer string, accountID int64, t
 		if st, parseErr := sessionFromBlob(row.SessionBlob); parseErr == nil {
 			now := time.Now().Unix()
 			if isPSKUsable(st.PSK, now) {
-				// Preserve existing AppSession & PSK and heal any old short expires_at cap.
 				uin := st.Session.UIN
 				_ = p.db.PutSession(ctx, accountID, &uin, st.toBlob(), sessionExpiresAt(st, p.cfg.SessionTTL), tcpProxy)
 				return st, nil
 			}
-			// AppSession is still intact; refresh only the outer anonymous MMTLS PSK
-			// so we do not discard a live WeChat session or replay an old login_buffer.
 			return p.refreshPSKLocked(ctx, st, accountID, tcpProxy)
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -449,6 +546,7 @@ func (p *Pool) state(ctx context.Context, loginBuffer string, accountID int64, t
 	if err = p.db.PutSession(ctx, accountID, &uin, blob, expiresAt, tcpProxy); err != nil {
 		return WmpfSession{}, err
 	}
+	p.clearStaleStrikes(accountID, tcpProxy)
 	log.Printf("[pool] account %d ManualAuth succeeded (uin=%d, psk_lifetime=%ds, session_expires_at=%d)", accountID, uin, st.PSK.Lifetime, expiresAt)
 	return st, nil
 }
@@ -460,11 +558,14 @@ func (p *Pool) refreshPSKLocked(ctx context.Context, st WmpfSession, accountID i
 	defer release(p.loginSem)
 	loginCtx, cancel := context.WithTimeout(ctx, p.cfg.LoginTimeout)
 	defer cancel()
-	psk, shortTargets, err := p.fetchFreshPSK(loginCtx, tcpProxy)
+	psk, refreshPSK, shortTargets, err := p.fetchFreshPSK(loginCtx, tcpProxy)
 	if err != nil {
 		return WmpfSession{}, err
 	}
 	st.PSK = psk
+	if refreshPSK.PreSharedKey != "" {
+		st.RefreshPSK = refreshPSK
+	}
 	st.ShortlinkTargets = shortTargets
 	st.CreatedAt = time.Now()
 	st.TCPProxy = tcpProxy
@@ -477,24 +578,37 @@ func (p *Pool) refreshPSKLocked(ctx context.Context, st WmpfSession, accountID i
 	return st, nil
 }
 
-func (p *Pool) fetchFreshPSK(ctx context.Context, tcpProxy string) (pskEntry, []Target, error) {
+func (p *Pool) fetchFreshPSK(ctx context.Context, tcpProxy string) (pskEntry, pskEntry, []Target, error) {
 	nodeTimeout := min(8*time.Second, p.cfg.LoginTimeout)
 	targets, err := getLonglinkTargets(ctx, nodeTimeout, p.cfg.DNSCacheTTL)
 	if err != nil {
-		return pskEntry{}, nil, fmt.Errorf("HTTPDNS LongLink failed: %w", err)
+		return pskEntry{}, pskEntry{}, nil, fmt.Errorf("HTTPDNS LongLink failed: %w", err)
 	}
-	targets = orderLonglinkTargets(targets, 6)
+	candidates := longlinkLoginTargets(targets, 6)
 	var last error
-	for _, t := range targets {
+	for i, t := range candidates {
 		if ctx.Err() != nil {
 			if last == nil {
 				last = ctx.Err()
 			}
 			break
 		}
-		mc, err := connectMmtls(ctx, t, nodeTimeout, tcpProxy, p.cfg.TCPProxyFallbackDirect)
+		attemptBudget := nodeTimeout
+		if deadline, hasDeadline := ctx.Deadline(); hasDeadline {
+			rem := time.Until(deadline)
+			if rem <= 0 {
+				last = context.DeadlineExceeded
+				break
+			}
+			if split := rem / time.Duration(len(candidates)-i); split < attemptBudget {
+				attemptBudget = max(split, time.Second)
+			}
+		}
+		attemptCtx, cancelAttempt := context.WithTimeout(ctx, attemptBudget)
+		mc, err := connectMmtls(attemptCtx, t, attemptBudget, tcpProxy, p.cfg.TCPProxyFallbackDirect)
+		cancelAttempt()
 		if err != nil {
-			last = err
+			last = fmt.Errorf("candidate %d/%d %s: %w", i+1, len(candidates), net.JoinHostPort(t.IP, strconv.Itoa(t.Port)), err)
 			continue
 		}
 		psks, err := mc.extractPSKs()
@@ -509,12 +623,12 @@ func (p *Pool) fetchFreshPSK(ctx context.Context, tcpProxy string) (pskEntry, []
 			continue
 		}
 		shortTargets := getShortlinkTargets(ctx, p.cfg.ShortlinkTimeout, p.cfg.DNSCacheTTL)
-		return psk, shortTargets, nil
+		return psk, pickRefreshPSK(psks), shortTargets, nil
 	}
 	if last == nil {
 		last = fmt.Errorf("no LongLink candidates")
 	}
-	return pskEntry{}, nil, fmt.Errorf("all LongLink candidates failed for PSK refresh: %w", last)
+	return pskEntry{}, pskEntry{}, nil, fmt.Errorf("all LongLink candidates failed for PSK refresh: %w", last)
 }
 
 func (p *Pool) lockFor(key string) *sync.Mutex {
@@ -537,23 +651,39 @@ func (p *Pool) loginAndSession(ctx context.Context, loginBuffer, openID, tcpProx
 	if err != nil {
 		return WmpfSession{}, fmt.Errorf("HTTPDNS LongLink failed: %w", err)
 	}
-	targets = orderLonglinkTargets(targets, 6)
+	candidates := longlinkLoginTargets(targets, 6)
 	meta, err := parseLoginBuffer(loginBuffer)
 	if err != nil {
 		return WmpfSession{}, err
 	}
 	appDeviceID := stableAppDeviceID(p.deviceSeed, openID, meta.DeviceID)
 	var last error
-	for _, t := range targets {
+	for i, t := range candidates {
 		if ctx.Err() != nil {
 			if last == nil {
 				last = ctx.Err()
 			}
 			break
 		}
-		mc, err := connectMmtls(ctx, t, nodeTimeout, tcpProxy, p.cfg.TCPProxyFallbackDirect)
+		attemptBudget := nodeTimeout
+		if deadline, hasDeadline := ctx.Deadline(); hasDeadline {
+			rem := time.Until(deadline)
+			if rem <= 0 {
+				last = context.DeadlineExceeded
+				break
+			}
+			if split := rem / time.Duration(len(candidates)-i); split < attemptBudget {
+				attemptBudget = max(split, time.Second)
+			}
+		}
+		attemptCtx, cancelAttempt := context.WithTimeout(ctx, attemptBudget)
+		mc, err := connectMmtls(attemptCtx, t, attemptBudget, tcpProxy, p.cfg.TCPProxyFallbackDirect)
+		if err == nil {
+			err = mc.rebindContext(ctx, p.cfg.LoginTimeout)
+		}
+		cancelAttempt()
 		if err != nil {
-			last = err
+			last = fmt.Errorf("candidate %d/%d %s: %w", i+1, len(candidates), net.JoinHostPort(t.IP, strconv.Itoa(t.Port)), err)
 			continue
 		}
 		temp := &manualAuthTemp{}
@@ -587,8 +717,8 @@ func (p *Pool) loginAndSession(ctx context.Context, loginBuffer, openID, tcpProx
 		appSess, err := extractSession(mar)
 		if err != nil {
 			mc.close()
-			// 微信服务端已明确返回 ManualAuthResponse 业务拒绝/无会话块，无需继续轮询全部 6 个 LongLink IP
-			if strings.Contains(err.Error(), "ManualAuthResponse") {
+			var manualRej *ManualAuthRejectedError
+			if errors.As(err, &manualRej) || strings.Contains(err.Error(), "ManualAuthResponse") {
 				return WmpfSession{}, err
 			}
 			last = err
@@ -613,7 +743,9 @@ func (p *Pool) loginAndSession(ctx context.Context, loginBuffer, openID, tcpProx
 			Session:          appSess,
 			AutoAuth:         autoAuth,
 			PSK:              psk,
+			RefreshPSK:       pickRefreshPSK(psks),
 			ShortlinkTargets: shortTargets,
+			AuthRotatedAt:    time.Now().Unix(),
 			CreatedAt:        time.Now(),
 			TCPProxy:         tcpProxy,
 		}, nil
@@ -625,6 +757,10 @@ func (p *Pool) loginAndSession(ctx context.Context, loginBuffer, openID, tcpProx
 }
 
 func (p *Pool) sendEnvelope(ctx context.Context, st WmpfSession, envelope []byte) ([]byte, []byte, error) {
+	return p.sendEnvelopeWithReplay(ctx, st, envelope, true)
+}
+
+func (p *Pool) sendEnvelopeWithReplay(ctx context.Context, st WmpfSession, envelope []byte, allowReplay bool) ([]byte, []byte, error) {
 	if err := acquire(ctx, p.shortlinkSem); err != nil {
 		return nil, nil, err
 	}
@@ -635,7 +771,11 @@ func (p *Pool) sendEnvelope(ctx context.Context, st WmpfSession, envelope []byte
 	if st.TCPProxy != "" {
 		fallback = false
 	}
-	return send0RTT(reqCtx, st.ShortlinkTargets, st.PSK, st.Session.RecvKey, envelope, p.cfg.ShortlinkTimeout, st.TCPProxy, fallback)
+	targets := sanitizeShortlinkTargets(st.ShortlinkTargets)
+	if len(targets) == 0 {
+		targets = getShortlinkTargets(reqCtx, p.cfg.ShortlinkTimeout, p.cfg.DNSCacheTTL)
+	}
+	return send0RTTWithReplay(reqCtx, targets, st.PSK, st.Session.RecvKey, envelope, p.cfg.ShortlinkTimeout, st.TCPProxy, fallback, allowReplay)
 }
 
 func acquire(ctx context.Context, sem chan struct{}) error {
@@ -683,8 +823,14 @@ func (st WmpfSession) toBlob() map[string]any {
 			"host_appid": encBytes(st.Session.HostAppID),
 		},
 		"psk_entry":         st.PSK,
-		"shortlink_targets": targetsToAny(st.ShortlinkTargets),
+		"shortlink_targets": targetsToAny(sanitizeShortlinkTargets(st.ShortlinkTargets)),
 		"tcp_proxy":         st.TCPProxy,
+	}
+	if st.AuthRotatedAt > 0 {
+		out["auth_rotated_at"] = st.AuthRotatedAt
+	}
+	if st.RefreshPSK.PreSharedKey != "" && st.RefreshPSK.TicketEntry != "" {
+		out["refresh_psk_entry"] = st.RefreshPSK
 	}
 	if len(st.AutoAuth.Key) > 0 || len(st.AutoAuth.EncKey) > 0 || st.AutoAuth.AttemptedAt > 0 {
 		out["auto_auth"] = map[string]any{
@@ -723,9 +869,19 @@ func sessionFromBlob(blob map[string]any) (WmpfSession, error) {
 			Lifetime:     int64FromAny(pm["lifetime"]),
 			ExpiredAt:    int64FromAny(pm["expired_at"]),
 		},
-		ShortlinkTargets: targetsFromAny(blob["shortlink_targets"]),
+		ShortlinkTargets: sanitizeShortlinkTargets(targetsFromAny(blob["shortlink_targets"])),
+		AuthRotatedAt:    int64FromAny(blob["auth_rotated_at"]),
 		TCPProxy:         stringAny(blob["tcp_proxy"]),
 		CreatedAt:        time.Now(),
+	}
+	if rpm, ok := blob["refresh_psk_entry"].(map[string]any); ok {
+		st.RefreshPSK = pskEntry{
+			PSKType:      int(int64FromAny(rpm["psk_type"])),
+			PreSharedKey: stringAny(rpm["pre_shared_key"]),
+			TicketEntry:  stringAny(rpm["ticket_entry"]),
+			Lifetime:     int64FromAny(rpm["lifetime"]),
+			ExpiredAt:    int64FromAny(rpm["expired_at"]),
+		}
 	}
 	if am, ok := blob["auto_auth"].(map[string]any); ok {
 		st.AutoAuth = AutoAuthState{
@@ -736,7 +892,7 @@ func sessionFromBlob(blob map[string]any) (WmpfSession, error) {
 		}
 	}
 	if len(st.ShortlinkTargets) == 0 {
-		st.ShortlinkTargets = []Target{{IP: "120.241.131.173", Port: 80}}
+		st.ShortlinkTargets = appendShortlinkFallbacks(nil)
 	}
 	if len(st.Session.SendKey) == 0 || len(st.Session.RecvKey) == 0 || st.Session.UIN == 0 {
 		return WmpfSession{}, fmt.Errorf("session_blob incomplete")
