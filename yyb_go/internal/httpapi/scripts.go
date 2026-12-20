@@ -1140,3 +1140,45 @@ func (a *App) handleAdminUnbindGzh(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "account_id": acc.ID})
 }
+
+// purgeRemoteRunnerAccountAsync asks jdback-main (best-effort) to delete per-account script
+// cache files and in-memory cookie/channel caches when an account is permanently deleted.
+func (a *App) purgeRemoteRunnerAccountAsync(ref string) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" || strings.TrimSpace(a.cfg.AutopostURL) == "" {
+		return
+	}
+	runnerURL, err := validatedAutopostURL(a.cfg.AutopostURL)
+	if err != nil {
+		return
+	}
+	yybServer := strings.TrimSpace(a.cfg.WebDomain)
+	if yybServer == "" {
+		yybServer = fmt.Sprintf("http://127.0.0.1:%d", a.cfg.ListenPort)
+	}
+	runnerURL.Path = strings.TrimRight(runnerURL.Path, "/") + "/api/scripts/purge-account"
+	bodyBytes, _ := json.Marshal(map[string]string{
+		"yyb_server": yybServer,
+		"ref":        ref,
+	})
+	go func(targetURL string, payload []byte) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
+		if err != nil {
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if a.cfg.AutopostToken != "" {
+			req.Header.Set("Authorization", "Bearer "+a.cfg.AutopostToken)
+		}
+		client := &http.Client{Timeout: 10 * time.Second}
+		resp, err := client.Do(req)
+		if err != nil {
+			log.Printf("[scripts] remote purge for ref=%s failed (non-fatal): %v", store.MaskWxPusherUID(ref), err)
+			return
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		resp.Body.Close()
+	}(runnerURL.String(), bodyBytes)
+}
