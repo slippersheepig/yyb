@@ -11,24 +11,17 @@ import (
 	"io"
 	"math/rand"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"yyb_go/internal/pcmgr"
+	"yyb_go/internal/qbbrowser"
 )
 
-const (
-	yybHost         = "https://yybadaccess.3g.qq.com"
-	loginBufferURL  = yybHost + "/pc_yyb_auth/pcyyb_get_wx_login_buffer_auth"
-	refreshTokenURL = yybHost + "/pc_yyb_auth/pcyyb_refresh_token_auth"
-	mainRefreshURL  = yybHost + "/pc_yyb/pcyyb_refresh_token"
-	checkLoginURL   = yybHost + "/pc_yyb/pcyyb_check_login"
-	userInfoURL     = yybHost + "/pc_yyb/pcyyb_get_user_info"
-	mainBusinessID  = "pc_yyb"
-	loginBusinessID = "pc_yyb_auth"
-	loginAccessKey  = "wgrdg373hy26ww2"
+var (
+	ErrMissingRefreshToken          = errors.New("missing refresh token")
+	ErrCredentialRenewalUnsupported = errors.New("channel has no verified credential renewal; existing protocol session may still be usable")
 )
 
 type RefreshRejectedError struct {
@@ -38,11 +31,7 @@ type RefreshRejectedError struct {
 }
 
 func (e *RefreshRejectedError) Error() string {
-	op := e.Operation
-	if op == "" {
-		op = "refresh"
-	}
-	return fmt.Sprintf("%s failed: code=%d msg=%s", op, e.Code, e.Message)
+	return fmt.Sprintf("refresh failed: code=%d msg=%s", e.Code, e.Message)
 }
 
 type LoginBufferRejectedError struct {
@@ -54,31 +43,71 @@ func (e *LoginBufferRejectedError) Error() string {
 	return fmt.Sprintf("login_buffer failed: code=%d msg=%s", e.Code, e.Message)
 }
 
+// IsHardCredentialRevoked reports whether an OAuth / login credential refresh
+// error represents definitive upstream revocation (rather than a transient
+// network/gateway failure).
 func IsHardCredentialRevoked(err error) bool {
 	if err == nil {
 		return false
 	}
-	s := strings.ToLower(err.Error())
-	return strings.Contains(s, "42007") ||
-		strings.Contains(s, "40030") ||
-		strings.Contains(s, "42002") ||
-		strings.Contains(s, "40188") ||
-		strings.Contains(s, "invalid refresh_token")
+	var refreshRej *RefreshRejectedError
+	if errors.As(err, &refreshRej) {
+		switch refreshRej.Code {
+		case -106, -108, 40030, 42002, 42007:
+			return true
+		}
+		lower := strings.ToLower(refreshRej.Message)
+		if strings.Contains(lower, "invalid refresh_token") || strings.Contains(lower, "re-scan required") || strings.Contains(lower, "expired") {
+			return true
+		}
+	}
+	var pcRPC *pcmgr.RPCError
+	if errors.As(err, &pcRPC) && pcRPC.Command == 20042 && pcRPC.Code != 0 {
+		return true
+	}
+	var qbAuth *qbbrowser.AuthError
+	if errors.As(err, &qbAuth) && qbAuth.Reauthorize {
+		return true
+	}
+	return false
 }
 
+const (
+	yybHost         = "https://yybadaccess.3g.qq.com"
+	loginBufferURL  = yybHost + "/pc_yyb_auth/pcyyb_get_wx_login_buffer_auth"
+	refreshTokenURL = yybHost + "/pc_yyb_auth/pcyyb_refresh_token_auth"
+	mainRefreshURL  = yybHost + "/pc_yyb/pcyyb_refresh_token"
+	checkLoginURL   = yybHost + "/pc_yyb/pcyyb_check_login"
+	userInfoURL     = yybHost + "/pc_yyb/pcyyb_get_user_info"
+	loginBusinessID = "pc_yyb_auth"
+	loginAccessKey  = "wgrdg373hy26ww2"
+
+	syzsLoginBufferURL = yybHost + "/v3/syzs_get_wx_login_buffer_auth"
+	syzsRefreshURL     = yybHost + "/v3/syzs_refresh_token"
+	syzsCheckLoginURL  = yybHost + "/v3/syzs_check_login"
+	syzsUserInfoURL    = yybHost + "/v3/get_user_info"
+	syzsBusinessID     = "syzslogin"
+	syzsAccessKey      = "syzslogin"
+	syzsAuthBusinessID = "syzslogin_auth"
+	syzsAuthAccessKey  = "b33c215aeed11ecafdd81f1aaafee732"
+)
+
 type LoginBufferCredentials struct {
-	Provider          string            `json:"provider,omitempty"`
-	PCMgr             pcmgr.Credentials `json:"pcmgr,omitempty"`
-	OpenID            string            `json:"openid"`
-	AccessToken       string            `json:"accesstoken"`
-	RefreshToken      string            `json:"refreshtoken"`
-	RefreshBusinessID string            `json:"refresh_business_id,omitempty"`
-	LoginType         string            `json:"logintype"`
-	Nickname          string            `json:"nickname"`
-	ExpiresAt         int64             `json:"expires_at"`
-	ExpiresIn         int64             `json:"expires_in"`
-	DeviceGUID    string `json:"device_guid,omitempty"`
-	DeviceQimei36 string `json:"device_qimei36,omitempty"`
+	Provider               string                `json:"provider,omitempty"`
+	PCMgr                  pcmgr.Credentials     `json:"pcmgr,omitempty"`
+	QBBrowser              qbbrowser.Credentials `json:"qbbrowser,omitempty"`
+	OpenID                 string                `json:"openid"`
+	AccessToken            string                `json:"accesstoken"`
+	RefreshToken           string                `json:"refreshtoken"`
+	RefreshTokenObservedAt int64                 `json:"refresh_token_observed_at,omitempty"`
+	RefreshBusinessID      string                `json:"refresh_business_id,omitempty"`
+	LoginType              string                `json:"logintype"`
+	Nickname               string                `json:"nickname"`
+	ExpiresAt              int64                 `json:"expires_at"`
+	ExpiresIn              int64                 `json:"expires_in"`
+	ExpirySource           string                `json:"expiry_source,omitempty"`
+	DeviceGUID             string                `json:"device_guid,omitempty"`
+	DeviceQimei36          string                `json:"device_qimei36,omitempty"`
 }
 
 func CredentialsFromMap(m map[string]any) LoginBufferCredentials {
@@ -89,15 +118,24 @@ func CredentialsFromMap(m map[string]any) LoginBufferCredentials {
 			expiresAt = refreshedAt + expiresIn
 		}
 	}
+	expirySource := stringFromMap(m, "expiry_source")
 	var pc pcmgr.Credentials
 	if rawVal, ok := m["pcmgr"]; ok && rawVal != nil {
 		if rawBytes, err := json.Marshal(rawVal); err == nil {
 			_ = json.Unmarshal(rawBytes, &pc)
 		}
 	}
+	var qb qbbrowser.Credentials
+	if rawVal, ok := m["qbbrowser"]; ok && rawVal != nil {
+		if rawBytes, err := json.Marshal(rawVal); err == nil {
+			_ = json.Unmarshal(rawBytes, &qb)
+		}
+	}
 	provider := strings.ToLower(strings.TrimSpace(stringFromMap(m, "provider")))
 	if provider == "" && pc.AccountID > 0 {
 		provider = "pcmgr"
+	} else if provider == "" && (qb.QBAccessToken != "" || qb.OpenID != "") {
+		provider = "qbbrowser"
 	}
 	if provider == "pcmgr" && expiresAt <= 0 && pc.Validate() == nil {
 		expiresAt = pc.NextRenewAt()
@@ -105,47 +143,85 @@ func CredentialsFromMap(m map[string]any) LoginBufferCredentials {
 			expiresIn = expiresAt - pc.RenewedAt
 		}
 	}
+	if provider == "gameassist" && expirySource == "" && expiresIn == 30*86400 && expiresAt > 0 {
+		expiresAt = expiresAt - expiresIn + 7200
+		expiresIn = 7200
+		expirySource = "legacy_schedule"
+	}
+	if provider == "qbbrowser" {
+		expiresIn, expiresAt = int64FromMap(m, "expires_in"), int64FromMap(m, "expires_at")
+		if !qb.CanRefresh() {
+			expiresIn, expiresAt = 0, 0
+		}
+	}
 	return LoginBufferCredentials{
-		Provider:          provider,
-		PCMgr:             pc,
-		OpenID:            stringFromMap(m, "openid"),
-		AccessToken:       stringFromMap(m, "accesstoken"),
-		RefreshToken:      stringFromMap(m, "refreshtoken"),
-		RefreshBusinessID: stringFromMap(m, "refresh_business_id"),
-		LoginType:         defaultString(stringFromMap(m, "logintype"), "WX"),
-		Nickname:          stringFromMap(m, "nickname"),
-		ExpiresAt:         expiresAt,
-		ExpiresIn:         expiresIn,
-		DeviceGUID:        stringFromMap(m, "device_guid"),
-		DeviceQimei36:     stringFromMap(m, "device_qimei36"),
+		Provider:               provider,
+		PCMgr:                  pc,
+		QBBrowser:              qb,
+		OpenID:                 stringFromMap(m, "openid"),
+		AccessToken:            stringFromMap(m, "accesstoken"),
+		RefreshToken:           stringFromMap(m, "refreshtoken"),
+		RefreshTokenObservedAt: int64FromMap(m, "refresh_token_observed_at"),
+		RefreshBusinessID:      stringFromMap(m, "refresh_business_id"),
+		LoginType:              normalizeLoginType(stringFromMap(m, "logintype")),
+		Nickname:               stringFromMap(m, "nickname"),
+		ExpiresAt:              expiresAt,
+		ExpiresIn:              expiresIn,
+		ExpirySource:           expirySource,
+		DeviceGUID:             stringFromMap(m, "device_guid"),
+		DeviceQimei36:          stringFromMap(m, "device_qimei36"),
 	}
 }
 
 func (c LoginBufferCredentials) EffectiveProvider() string {
 	p := strings.ToLower(strings.TrimSpace(c.Provider))
-	if p == "pcmgr" || (p == "" && c.PCMgr.AccountID > 0) {
+	switch {
+	case p == "pcmgr" || (p == "" && c.PCMgr.AccountID > 0):
 		return "pcmgr"
+	case p == "gameassist":
+		return "gameassist"
+	case p == "qbbrowser" || (p == "" && (c.QBBrowser.QBAccessToken != "" || c.QBBrowser.OpenID != "")):
+		return "qbbrowser"
+	default:
+		return "appstore"
 	}
-	return "appstore"
 }
 
 func (c LoginBufferCredentials) ToMap() map[string]any {
-	out := map[string]any{
-		"openid":               c.OpenID,
-		"accesstoken":          c.AccessToken,
-		"refreshtoken":         c.RefreshToken,
-		"refresh_business_id":  c.RefreshBusinessID,
-		"logintype":            defaultString(c.LoginType, "WX"),
-		"nickname":             c.Nickname,
-		"expires_at":           c.ExpiresAt,
-		"expires_in":           defaultInt64(c.ExpiresIn, 7200),
-		"refresh_refreshed_at": time.Now().Unix(),
+	eff := c.EffectiveProvider()
+	expiresIn := defaultInt64(c.ExpiresIn, 7200)
+	expiresAt := c.ExpiresAt
+	if eff == "qbbrowser" && !c.QBBrowser.CanRefresh() {
+		expiresAt, expiresIn = 0, 0
+	} else if eff == "qbbrowser" {
+		expiresIn = c.ExpiresIn
 	}
-	if c.EffectiveProvider() == "pcmgr" {
+	out := map[string]any{
+		"openid":                    c.OpenID,
+		"accesstoken":               c.AccessToken,
+		"refreshtoken":              c.RefreshToken,
+		"refresh_token_observed_at": c.RefreshTokenObservedAt,
+		"refresh_business_id":       c.RefreshBusinessID,
+		"logintype":                 normalizeLoginType(c.LoginType),
+		"nickname":                  c.Nickname,
+		"expires_at":                expiresAt,
+		"expires_in":                expiresIn,
+		"refresh_refreshed_at":      time.Now().Unix(),
+	}
+	switch eff {
+	case "pcmgr":
 		out["provider"] = "pcmgr"
 		out["pcmgr"] = c.PCMgr
-	} else if c.Provider != "" {
-		out["provider"] = c.Provider
+	case "qbbrowser":
+		out["provider"] = "qbbrowser"
+		out["qbbrowser"] = c.QBBrowser
+	default:
+		if c.Provider != "" {
+			out["provider"] = c.Provider
+		}
+	}
+	if c.ExpirySource != "" {
+		out["expiry_source"] = c.ExpirySource
 	}
 	if c.DeviceGUID != "" {
 		out["device_guid"] = c.DeviceGUID
@@ -156,32 +232,55 @@ func (c LoginBufferCredentials) ToMap() map[string]any {
 	return out
 }
 
-func (c LoginBufferCredentials) Expired(skew time.Duration) bool {
-	if c.EffectiveProvider() == "pcmgr" {
-		return c.PCMgr.Validate() != nil
+func (c LoginBufferCredentials) ToMapForScan() map[string]any {
+	if c.RefreshToken != "" && c.RefreshTokenObservedAt <= 0 {
+		c.RefreshTokenObservedAt = time.Now().Unix()
 	}
-	return time.Now().Add(skew).Unix() >= c.ExpiresAt
+	return c.ToMap()
+}
+
+func (c LoginBufferCredentials) Expired(skew time.Duration) bool {
+	switch c.EffectiveProvider() {
+	case "pcmgr":
+		return c.PCMgr.Validate() != nil
+	case "qbbrowser":
+		return c.QBBrowser.Validate() != nil || (c.QBBrowser.CanRefresh() && c.ExpiresAt > 0 && time.Now().Add(skew).Unix() >= c.ExpiresAt)
+	default:
+		return time.Now().Add(skew).Unix() >= c.ExpiresAt
+	}
 }
 
 func (c LoginBufferCredentials) CanFetchBuffer(skew time.Duration) bool {
-	if c.EffectiveProvider() == "pcmgr" {
+	switch c.EffectiveProvider() {
+	case "pcmgr":
 		return c.PCMgr.Validate() == nil
+	case "qbbrowser":
+		return c.QBBrowser.Validate() == nil && !c.Expired(skew)
+	default:
+		return c.AccessToken != "" && !c.Expired(skew)
 	}
-	return c.AccessToken != "" && !c.Expired(skew)
 }
 
 func (c LoginBufferCredentials) CanRefresh() bool {
-	if c.EffectiveProvider() == "pcmgr" {
+	switch c.EffectiveProvider() {
+	case "pcmgr":
 		return c.PCMgr.Validate() == nil
+	case "qbbrowser":
+		return c.QBBrowser.CanRefresh()
+	default:
+		return c.RefreshToken != ""
 	}
-	return c.RefreshToken != ""
 }
 
 func (c LoginBufferCredentials) ShouldBackgroundRenew(now, aheadSec int64) bool {
-	if c.EffectiveProvider() == "pcmgr" {
+	switch c.EffectiveProvider() {
+	case "pcmgr":
 		return c.PCMgr.Validate() == nil && now >= c.PCMgr.NextRenewAt()
+	case "qbbrowser":
+		return c.QBBrowser.CanRefresh() && c.ExpiresAt > 0 && c.ExpiresAt <= now+aheadSec
+	default:
+		return c.RefreshToken != "" && c.ExpiresAt <= now+aheadSec
 	}
-	return c.RefreshToken != "" && c.ExpiresAt <= now+aheadSec
 }
 
 type LoginBufferResult struct {
@@ -196,10 +295,7 @@ type LoginBufferClient struct {
 }
 
 func NewLoginBufferClient(timeout time.Duration) *LoginBufferClient {
-	return &LoginBufferClient{
-		httpClient: &http.Client{Timeout: timeout},
-		timeout:    timeout,
-	}
+	return NewLoginBufferClientWithHTTPClient(&http.Client{Timeout: timeout}, timeout)
 }
 
 func NewLoginBufferClientWithHTTPClient(httpClient *http.Client, timeout time.Duration) *LoginBufferClient {
@@ -212,9 +308,19 @@ func NewLoginBufferClientWithHTTPClient(httpClient *http.Client, timeout time.Du
 	}
 }
 
+func (c *LoginBufferClient) HTTPClient() *http.Client { return c.httpClient }
+
 func (c *LoginBufferClient) FetchLoginBuffer(ctx context.Context, creds LoginBufferCredentials) (string, error) {
-	if creds.EffectiveProvider() == "pcmgr" {
+	eff := creds.EffectiveProvider()
+	if eff == "pcmgr" {
 		return pcmgr.FetchBuffer(ctx, c.httpClient, creds.PCMgr)
+	}
+	if eff == "qbbrowser" {
+		return qbbrowser.FetchBuffer(ctx, c.httpClient, creds.QBBrowser)
+	}
+	endpoint, business, accessKey, userType := loginBufferURL, loginBusinessID, loginAccessKey, 0
+	if eff == "gameassist" {
+		endpoint, business, accessKey, userType = syzsLoginBufferURL, syzsAuthBusinessID, syzsAuthAccessKey, 1
 	}
 	body, err := json.Marshal(loginBufferRequest{
 		ExtInfo: loginExtInfo{
@@ -223,7 +329,7 @@ func (c *LoginBufferClient) FetchLoginBuffer(ctx context.Context, creds LoginBuf
 				UserID:      loginValueString{Value: []string{creds.OpenID}},
 				AccessToken: loginValueString{Value: []string{creds.AccessToken}},
 			},
-			ListI: loginListI{UserType: loginValueInt{Value: []int{0}}},
+			ListI: loginListI{UserType: loginValueInt{Value: []int{userType}}},
 		},
 	})
 	if err != nil {
@@ -231,12 +337,12 @@ func (c *LoginBufferClient) FetchLoginBuffer(ctx context.Context, creds LoginBuf
 	}
 	ts, nonce := timestampMS(), nonce4()
 	var data loginCredentialResponse
-	if err = c.requestJSON(ctx, http.MethodPost, loginBufferURL, body, map[string]string{
+	if err = c.requestJSON(ctx, http.MethodPost, endpoint, body, map[string]string{
 		"Content-Type":          "application/json",
-		"Ual-Access-Businessid": loginBusinessID,
+		"Ual-Access-Businessid": business,
 		"Ual-Access-Timestamp":  ts,
 		"Ual-Access-Nonce":      nonce,
-		"Ual-Access-Signature":  sign(string(body), nonce, ts, loginAccessKey),
+		"Ual-Access-Signature":  sign(string(body), nonce, ts, accessKey),
 		"Cookie":                fmt.Sprintf("openid=%s; accesstoken=%s; refreshtoken=%s", creds.OpenID, creds.AccessToken, creds.RefreshToken),
 	}, &data); err != nil {
 		return "", err
@@ -246,9 +352,20 @@ func (c *LoginBufferClient) FetchLoginBuffer(ctx context.Context, creds LoginBuf
 		return "", err
 	}
 	if code != 0 {
-		return "", &LoginBufferRejectedError{Code: code, Message: redactCredMessage(fmt.Sprint(data.Message), creds)}
+		return "", &LoginBufferRejectedError{Code: code, Message: redactCredentials(fmt.Sprint(data.Message), creds)}
 	}
-	values := stringSlicePath(data.ExtInfo, "list_s", "login_buffer", "value")
+	var values []string
+	for _, candidate := range [][]string{
+		stringSlicePath(data.ExtInfo, "list_s", "login_buffer", "value"),
+		stringSlicePath(data.ExtInfoCamel, "listS", "login_buffer", "value"),
+		stringSlicePath(data.ExtInfoCamel, "list_s", "login_buffer", "value"),
+		stringSlicePath(data.ExtInfo, "listS", "login_buffer", "value"),
+	} {
+		if len(candidate) > 0 && candidate[0] != "" {
+			values = candidate
+			break
+		}
+	}
 	if len(values) == 0 || values[0] == "" {
 		return "", fmt.Errorf("login_buffer response is empty")
 	}
@@ -256,7 +373,8 @@ func (c *LoginBufferClient) FetchLoginBuffer(ctx context.Context, creds LoginBuf
 }
 
 func (c *LoginBufferClient) RefreshCredentials(ctx context.Context, creds LoginBufferCredentials) (LoginBufferCredentials, error) {
-	if creds.EffectiveProvider() == "pcmgr" {
+	eff := creds.EffectiveProvider()
+	if eff == "pcmgr" {
 		pc, err := pcmgr.Renew(ctx, c.httpClient, creds.PCMgr)
 		if err != nil {
 			return LoginBufferCredentials{}, err
@@ -264,47 +382,91 @@ func (c *LoginBufferClient) RefreshCredentials(ctx context.Context, creds LoginB
 		creds.Provider = "pcmgr"
 		creds.PCMgr = pc
 		creds.ExpiresAt = pc.NextRenewAt()
-		if pc.RenewedAt > 0 && creds.ExpiresAt > pc.RenewedAt {
-			creds.ExpiresIn = creds.ExpiresAt - pc.RenewedAt
-		}
+		creds.ExpiresIn = creds.ExpiresAt - pc.RenewedAt
 		return creds, nil
 	}
-	if creds.RefreshToken == "" {
-		return LoginBufferCredentials{}, fmt.Errorf("missing refresh token")
+	if eff == "qbbrowser" {
+		if !creds.QBBrowser.CanRefresh() {
+			return LoginBufferCredentials{}, ErrCredentialRenewalUnsupported
+		}
+		result, err := qbbrowser.Refresh(ctx, c.httpClient, creds.QBBrowser)
+		if err != nil {
+			var rejected *qbbrowser.AuthError
+			if errors.As(err, &rejected) {
+				message := "QQBrowser WeChat refresh rejected"
+				if rejected.Reauthorize {
+					message = "invalid refresh_token; re-scan required"
+				}
+				return LoginBufferCredentials{}, &RefreshRejectedError{Code: int(rejected.Code), Message: message, Operation: "qbbrowser_wx_refresh"}
+			}
+			return LoginBufferCredentials{}, err
+		}
+		creds.Provider = "qbbrowser"
+		creds.QBBrowser = result.Credentials
+		creds.AccessToken, creds.RefreshToken = result.Credentials.QBAccessToken, result.Credentials.WXRefreshToken
+		creds.ExpiresIn, creds.ExpiresAt = result.ExpiresIn, 0
+		if result.ExpiresIn > 0 {
+			creds.ExpiresAt = time.Now().Unix() + result.ExpiresIn
+		}
+		creds.ExpirySource = "upstream"
+		return creds, nil
 	}
-	mode := strings.ToLower(strings.TrimSpace(os.Getenv("YYB_APPSTORE_REFRESH_MODE")))
-	business, endpoint, key := mainBusinessID, mainRefreshURL, ""
-	if mode == "legacy_auth" || creds.RefreshBusinessID == loginBusinessID {
+	if eff == "gameassist" {
+		return c.refreshGameAssist(ctx, creds)
+	}
+	business, endpoint, key := "pc_yyb", mainRefreshURL, ""
+	if creds.RefreshBusinessID == loginBusinessID {
 		business, endpoint, key = loginBusinessID, refreshTokenURL, loginAccessKey
+	} else if creds.RefreshBusinessID != "" && creds.RefreshBusinessID != business {
+		return LoginBufferCredentials{}, fmt.Errorf("unsupported credential refresh business")
 	}
 	refreshed, err := c.requestCredentials(ctx, creds, endpoint, business, key)
-	if err == nil {
-		return refreshed, nil
-	}
 	var rejected *RefreshRejectedError
-	if errors.As(err, &rejected) && rejected.Code == -109 && ctx.Err() == nil {
+	if business == "pc_yyb" && errors.As(err, &rejected) && rejected.Code == -109 && ctx.Err() == nil {
 		checked, checkErr := c.CheckLogin(ctx, creds)
 		if checkErr == nil {
 			return checked, nil
 		}
-		return LoginBufferCredentials{}, fmt.Errorf("%w; %w", err, checkErr)
+		return LoginBufferCredentials{}, fmt.Errorf("%w; check login: %w", err, checkErr)
 	}
-	return LoginBufferCredentials{}, err
+	return refreshed, err
 }
 
 func (c *LoginBufferClient) CheckLogin(ctx context.Context, creds LoginBufferCredentials) (LoginBufferCredentials, error) {
-	return c.requestCredentials(ctx, creds, checkLoginURL, mainBusinessID, "")
+	if creds.EffectiveProvider() == "gameassist" {
+		return c.requestCredentials(ctx, creds, syzsCheckLoginURL, syzsBusinessID, syzsAccessKey)
+	}
+	return c.requestCredentials(ctx, creds, checkLoginURL, "pc_yyb", "")
+}
+
+func (c *LoginBufferClient) refreshGameAssist(ctx context.Context, creds LoginBufferCredentials) (LoginBufferCredentials, error) {
+	refreshed, err := c.requestCredentials(ctx, creds, syzsRefreshURL, syzsBusinessID, syzsAccessKey)
+	var rejected *RefreshRejectedError
+	if errors.As(err, &rejected) && rejected.Code == -109 && ctx.Err() == nil {
+		checked, checkErr := c.CheckLogin(ctx, creds)
+		if checkErr == nil {
+			if checked.AccessToken == creds.AccessToken && checked.RefreshToken == creds.RefreshToken {
+				checked.ExpiresAt = creds.ExpiresAt
+				checked.ExpiresIn = creds.ExpiresIn
+				checked.ExpirySource = creds.ExpirySource
+			}
+			return checked, nil
+		}
+		return LoginBufferCredentials{}, fmt.Errorf("%w; check login: %w", err, checkErr)
+	}
+	return refreshed, err
 }
 
 func (c *LoginBufferClient) requestCredentials(ctx context.Context, creds LoginBufferCredentials, endpoint, business, key string) (LoginBufferCredentials, error) {
 	if creds.RefreshToken == "" {
-		return LoginBufferCredentials{}, fmt.Errorf("missing refresh token")
+		return LoginBufferCredentials{}, ErrMissingRefreshToken
 	}
+	expectedLoginType := normalizeLoginType(creds.LoginType)
 	body, err := json.Marshal(refreshTokenRequest{UserInfo: refreshTokenUserInfo{
 		OpenID:       creds.OpenID,
 		RefreshToken: creds.RefreshToken,
 		AccessToken:  creds.AccessToken,
-		LoginType:    defaultString(creds.LoginType, "WX"),
+		LoginType:    expectedLoginType,
 	}})
 	if err != nil {
 		return LoginBufferCredentials{}, err
@@ -325,32 +487,40 @@ func (c *LoginBufferClient) requestCredentials(ctx context.Context, creds LoginB
 		return LoginBufferCredentials{}, err
 	}
 	if code != 0 {
-		op := "refresh_token"
-		if endpoint == checkLoginURL {
-			op = "check_login"
+		operation := "refresh_token"
+		if endpoint == checkLoginURL || endpoint == syzsCheckLoginURL {
+			operation = "check_login"
 		}
-		return LoginBufferCredentials{}, &RefreshRejectedError{
-			Code:      code,
-			Message:   redactCredMessage(fmt.Sprint(data.Message), creds),
-			Operation: op,
-		}
+		return LoginBufferCredentials{}, &RefreshRejectedError{Code: code, Message: redactCredentials(fmt.Sprint(data.Message), creds), Operation: operation}
 	}
 	info := data.UserInfo
 	if info == nil {
 		info = data.UserInfoCamel
 	}
-	if openID := firstStringMap(info, "open_id", "openId"); openID != "" && openID != creds.OpenID {
+	if openID := firstString(info, "open_id", "openId"); openID != "" && openID != creds.OpenID {
 		return LoginBufferCredentials{}, fmt.Errorf("credential response account mismatch")
 	}
-	expiresIn := defaultInt64(firstInt64Map(info, "expires_in", "expiresIn"), 7200)
+	if loginType := firstString(info, "login_type", "loginType"); loginType != "" && !strings.EqualFold(loginType, expectedLoginType) {
+		return LoginBufferCredentials{}, fmt.Errorf("credential response login type mismatch")
+	}
+	expiresIn := firstInt64(info, "expires_in", "expiresIn")
 	refreshed := creds
+	refreshed.ExpirySource = "upstream"
+	if expiresIn <= 0 {
+		expiresIn = 7200
+		refreshed.ExpirySource = "fallback"
+	}
 	refreshed.RefreshBusinessID = business
-	refreshed.AccessToken = firstStringMap(info, "access_token", "accessToken")
-	if rt := firstStringMap(info, "refresh_token", "refreshToken"); rt != "" {
+	refreshed.LoginType = expectedLoginType
+	refreshed.AccessToken = firstString(info, "access_token", "accessToken")
+	if rt := firstString(info, "refresh_token", "refreshToken"); rt != "" && rt != refreshed.RefreshToken {
 		refreshed.RefreshToken = rt
 	}
 	refreshed.ExpiresIn = expiresIn
 	refreshed.ExpiresAt = time.Now().Unix() + expiresIn
+	if refreshed.AccessToken == "" && business == syzsBusinessID && syzsUserInfoPresent(info) {
+		refreshed.AccessToken = creds.AccessToken
+	}
 	if refreshed.AccessToken == "" {
 		return LoginBufferCredentials{}, fmt.Errorf("refresh response missing access_token")
 	}
@@ -370,33 +540,59 @@ func (c *LoginBufferClient) RefreshLoginBuffer(ctx context.Context, creds LoginB
 }
 
 func (c *LoginBufferClient) FetchUserInfo(ctx context.Context, creds LoginBufferCredentials) (map[string]any, error) {
-	if creds.EffectiveProvider() == "pcmgr" {
-		return map[string]any{
-			"nick_name":    creds.PCMgr.Nickname,
-			"nickname":     creds.PCMgr.Nickname,
-			"head_img_url": creds.PCMgr.Avatar,
-			"headimgurl":   creds.PCMgr.Avatar,
-			"unionid":      creds.PCMgr.UnionID,
-			"openid":       creds.OpenID,
-		}, nil
+	eff := creds.EffectiveProvider()
+	if eff == "pcmgr" {
+		return map[string]any{"nickname": creds.PCMgr.Nickname, "headimgurl": creds.PCMgr.Avatar, "unionid": creds.PCMgr.UnionID}, nil
+	}
+	if eff == "qbbrowser" {
+		return map[string]any{"nickname": creds.QBBrowser.Nickname, "openid": creds.OpenID, "unionid": creds.QBBrowser.UnionID}, nil
 	}
 	ts, nonce := timestampMS(), nonce4()
+	endpoint, business, accessKey, loginTypeHeader := userInfoURL, "pc_yyb", "", "2"
+	if eff == "gameassist" {
+		endpoint, business, accessKey = syzsUserInfoURL, syzsBusinessID, syzsAccessKey
+		if normalizeLoginType(creds.LoginType) == "QC" {
+			loginTypeHeader = "1"
+		}
+	}
 	var data map[string]any
-	err := c.requestJSON(ctx, http.MethodGet, userInfoURL, nil, map[string]string{
+	err := c.requestJSON(ctx, http.MethodGet, endpoint, nil, map[string]string{
 		"Ual-Access-Access-Token": creds.AccessToken,
-		"Ual-Access-Login-Type":   "2",
+		"Ual-Access-Login-Type":   loginTypeHeader,
 		"Ual-Access-Openid":       creds.OpenID,
-		"Ual-Access-Businessid":   "pc_yyb",
+		"Ual-Access-Businessid":   business,
 		"Ual-Access-Guid":         "web",
 		"Ual-Access-Nonce":        nonce,
 		"Ual-Access-Requestid":    fmt.Sprintf("%d", rand.Intn(9000)+1000),
-		"Ual-Access-Signature":    sign("", nonce, ts, ""),
+		"Ual-Access-Signature":    sign("", nonce, ts, accessKey),
 		"Ual-Access-Timestamp":    ts,
 	}, &data)
 	if err != nil {
+		if eff == "gameassist" {
+			return gameAssistLocalProfile(creds), nil
+		}
 		return nil, err
 	}
+	if eff == "gameassist" && businessRejection(data) {
+		return gameAssistLocalProfile(creds), nil
+	}
 	return data, nil
+}
+
+func gameAssistLocalProfile(creds LoginBufferCredentials) map[string]any {
+	return map[string]any{"nickname": creds.Nickname, "openid": creds.OpenID, "logintype": defaultString(creds.LoginType, "WX")}
+}
+
+func businessRejection(data map[string]any) bool {
+	switch v := data["code"].(type) {
+	case float64:
+		return v != 0
+	case int:
+		return v != 0
+	case string:
+		return v != "" && v != "0"
+	}
+	return false
 }
 
 func (c *LoginBufferClient) requestJSON(ctx context.Context, method, url string, body []byte, headers map[string]string, out any) error {
@@ -417,50 +613,52 @@ func (c *LoginBufferClient) requestJSON(ctx context.Context, method, url string,
 		return err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(data[:min(len(data), 200)]))
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	if err = json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("decode JSON: %w: %s", err, string(data[:min(len(data), 200)]))
+		return fmt.Errorf("decode JSON: %w", err)
 	}
 	return nil
+}
+
+func redactCredentials(message string, creds LoginBufferCredentials) string {
+	for _, secret := range []string{creds.AccessToken, creds.RefreshToken, creds.OpenID} {
+		if secret != "" {
+			message = strings.ReplaceAll(message, secret, "[redacted]")
+		}
+	}
+	return message
 }
 
 type loginBufferRequest struct {
 	ExtInfo loginExtInfo `json:"extInfo"`
 }
-
 type loginExtInfo struct {
 	ListS loginListS `json:"listS"`
 	ListI loginListI `json:"listI"`
 }
-
 type loginListS struct {
 	UnionID     loginValueString `json:"unionid"`
 	UserID      loginValueString `json:"user_id"`
 	AccessToken loginValueString `json:"access_token"`
 }
-
 type loginListI struct {
 	UserType loginValueInt `json:"user_type"`
 }
-
 type loginValueString struct {
 	Value []string `json:"value"`
 }
-
 type loginValueInt struct {
 	Value []int `json:"value"`
 }
-
 type refreshTokenRequest struct {
 	UserInfo refreshTokenUserInfo `json:"userInfo"`
 }
-
 type refreshTokenUserInfo struct {
 	OpenID       string `json:"openId"`
 	RefreshToken string `json:"refreshToken"`
@@ -474,60 +672,7 @@ type loginCredentialResponse struct {
 	UserInfo      map[string]any  `json:"user_info"`
 	ExtInfo       map[string]any  `json:"ext_info"`
 	UserInfoCamel map[string]any  `json:"userInfo"`
-}
-
-func redactCredMessage(message string, creds LoginBufferCredentials) string {
-	for _, secret := range []string{creds.AccessToken, creds.RefreshToken, creds.OpenID} {
-		if secret != "" {
-			message = strings.ReplaceAll(message, secret, "[redacted]")
-		}
-	}
-	return message
-}
-
-func credentialResponseCode(raw json.RawMessage) (int, error) {
-	if len(raw) == 0 {
-		return 0, fmt.Errorf("credential response missing code")
-	}
-	var number json.Number
-	if err := json.Unmarshal(raw, &number); err != nil {
-		var s string
-		if sErr := json.Unmarshal(raw, &s); sErr == nil {
-			n, pErr := strconv.ParseInt(strings.TrimSpace(s), 10, 32)
-			if pErr == nil {
-				return int(n), nil
-			}
-		}
-		return 0, fmt.Errorf("credential response code must be an integer")
-	}
-	n, err := strconv.ParseInt(number.String(), 10, 32)
-	if err != nil {
-		return 0, fmt.Errorf("credential response code must be an integer")
-	}
-	return int(n), nil
-}
-
-func firstStringMap(m map[string]any, keys ...string) string {
-	for _, key := range keys {
-		if s := stringFromMap(m, key); s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
-func firstInt64Map(m map[string]any, keys ...string) int64 {
-	for _, key := range keys {
-		if n := int64FromMap(m, key); n != 0 {
-			return n
-		}
-		if s, ok := m[key].(string); ok {
-			if n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64); err == nil && n != 0 {
-				return n
-			}
-		}
-	}
-	return 0
+	ExtInfoCamel  map[string]any  `json:"extInfo"`
 }
 
 func timestampMS() string {
@@ -575,6 +720,33 @@ func stringFromMap(m map[string]any, key string) string {
 	return ""
 }
 
+func syzsUserInfoPresent(info map[string]any) bool {
+	return firstString(info, "open_id", "openId") != "" || firstString(info, "refresh_token", "refreshToken") != "" || firstInt64(info, "expires_in", "expiresIn") != 0
+}
+
+func firstString(m map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if s := stringFromMap(m, key); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func firstInt64(m map[string]any, keys ...string) int64 {
+	for _, key := range keys {
+		if n := int64FromMap(m, key); n != 0 {
+			return n
+		}
+		if s, ok := m[key].(string); ok {
+			if n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64); err == nil && n != 0 {
+				return n
+			}
+		}
+	}
+	return 0
+}
+
 func int64FromMap(m map[string]any, key string) int64 {
 	if m == nil {
 		return 0
@@ -594,20 +766,24 @@ func int64FromMap(m map[string]any, key string) int64 {
 	}
 }
 
-func intFromAny(v any) int {
-	switch x := v.(type) {
-	case int:
-		return x
-	case int64:
-		return int(x)
-	case float64:
-		return int(x)
-	case json.Number:
-		n, _ := x.Int64()
-		return int(n)
-	default:
-		return 0
+func credentialResponseCode(raw json.RawMessage) (int, error) {
+	var number json.Number
+	if err := json.Unmarshal(raw, &number); err != nil {
+		return 0, fmt.Errorf("credential response code must be an integer")
 	}
+	code, err := strconv.ParseInt(number.String(), 10, 32)
+	if err != nil {
+		return 0, fmt.Errorf("credential response code must be an integer")
+	}
+	return int(code), nil
+}
+
+func normalizeLoginType(s string) string {
+	s = strings.ToUpper(strings.TrimSpace(s))
+	if s == "" {
+		return "WX"
+	}
+	return s
 }
 
 func defaultString(s, def string) string {
