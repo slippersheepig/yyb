@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"yyb_go/internal/protocol"
+	"yyb_go/internal/qr"
 	"yyb_go/internal/store"
 )
 
@@ -490,7 +491,8 @@ func (a *App) buildRescanMessage(acc *store.WechatAccount, jdPin string) (summar
 	}
 	jdMasked := maskDisplayName(jdPin)
 	nowStr := time.Now().Format("2006-01-02 15:04:05")
-	scanURL := a.publicWebURL("/scan")
+	scanPath := "/scan?ref=" + url.QueryEscape(acc.OpenID) + "&channel=" + url.QueryEscape(acc.ScanChannel())
+	scanURL := a.publicWebURL(scanPath)
 	summary = "【重新扫码提醒】应用宝微信授权已过期"
 	rows := [][2]string{
 		{"微信账号", wxMasked},
@@ -1003,14 +1005,27 @@ func (a *App) buildMyAccountPayload(ctx context.Context, acc *store.WechatAccoun
 		detail["session_cached"] = true
 		detail["session_expires_at"] = sessRow.ExpiresAt
 		detail["session_updated_at"] = sessRow.UpdatedAt
-		if pskObj, ok := sessRow.SessionBlob["psk"].(map[string]any); ok {
+		if pskObj, ok := sessRow.SessionBlob["psk_entry"].(map[string]any); ok {
+			if pskExp := anyInt64(pskObj["expired_at"]); pskExp > 0 {
+				detail["psk_expires_at"] = pskExp
+			}
+		} else if pskObj, ok := sessRow.SessionBlob["psk"].(map[string]any); ok {
 			if pskExp := anyInt64(pskObj["expired_at"]); pskExp > 0 {
 				detail["psk_expires_at"] = pskExp
 			}
 		}
-		if aaObj, ok := sessRow.SessionBlob["auto_auth"].(map[string]any); ok {
-			if keyHex, ok := aaObj["key"].(string); ok && len(keyHex) > 0 {
-				detail["autoauth_ready"] = true
+		if a.pool.HasNativeRecovery(ctx, acc.ID, a.cfg.TCPProxy) {
+			detail["autoauth_ready"] = true
+		}
+	}
+	if guid, _ := accountDeviceIdentity(acc); strings.TrimSpace(guid) != "" {
+		if sub := qr.LookupDeviceSubscription(acc.ScanChannel(), guid); sub != nil {
+			detail["subscription_connected"] = sub.Connected
+			if sub.LastPingAt > 0 {
+				detail["subscription_last_ping_at"] = sub.LastPingAt
+			}
+			if sub.NextPingAt > 0 {
+				detail["subscription_next_ping_at"] = sub.NextPingAt
 			}
 		}
 	}
