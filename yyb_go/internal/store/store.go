@@ -73,7 +73,10 @@ CREATE TABLE IF NOT EXISTS wx_bindings (
     bind_code         TEXT    NOT NULL UNIQUE,
     gzh_openid        TEXT,
     created_at        INTEGER NOT NULL,
-    bound_at          INTEGER
+    bound_at          INTEGER,
+    last_gzh_remind_at INTEGER NOT NULL DEFAULT 0,
+    unsubscribed      INTEGER NOT NULL DEFAULT 0,
+    unsubscribed_at   INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_wxbind_code ON wx_bindings(bind_code);
 CREATE INDEX IF NOT EXISTS idx_wxbind_uid ON wx_bindings(gzh_openid);
@@ -105,6 +108,30 @@ CREATE TABLE IF NOT EXISTS wxpusher_bindings (
     last_scan_push_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_wxpusher_uid ON wxpusher_bindings(wxpusher_uid);
+
+CREATE TABLE IF NOT EXISTS user_script_prefs (
+    wechat_account_id INTEGER NOT NULL REFERENCES wechat_accounts(id) ON DELETE CASCADE,
+    script_key        TEXT    NOT NULL,
+    enabled           INTEGER NOT NULL DEFAULT 0,
+    updated_at        INTEGER NOT NULL,
+    PRIMARY KEY (wechat_account_id, script_key)
+);
+CREATE INDEX IF NOT EXISTS idx_script_prefs_key ON user_script_prefs(script_key, enabled);
+
+CREATE TABLE IF NOT EXISTS script_run_logs (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    wechat_account_id INTEGER NOT NULL REFERENCES wechat_accounts(id) ON DELETE CASCADE,
+    script_key        TEXT    NOT NULL,
+    status            TEXT    NOT NULL,
+    summary           TEXT    NOT NULL DEFAULT '',
+    detail            TEXT    NOT NULL DEFAULT '',
+    duration_ms       INTEGER NOT NULL DEFAULT 0,
+    started_at        INTEGER NOT NULL,
+    finished_at       INTEGER NOT NULL,
+    digest_pushed     INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_script_logs_acc_key ON script_run_logs(wechat_account_id, script_key, finished_at DESC);
+CREATE INDEX IF NOT EXISTS idx_script_logs_digest ON script_run_logs(digest_pushed, finished_at ASC);
 `
 
 var defaultFeatures = []Feature{
@@ -149,10 +176,45 @@ type AccountPublic struct {
 	JdRiskExpireAt *int64  `json:"jd_risk_expire_at,omitempty"`
 	JdCookie       *string `json:"jd_cookie,omitempty"`
 	LastCheckedAt  *int64  `json:"last_checked_at"`
-	WxPusherBound  bool    `json:"wxpusher_bound"`
-	WxPusherUID    string  `json:"wxpusher_uid,omitempty"`
-	CreatedAt      int64   `json:"created_at"`
-	UpdatedAt      int64   `json:"updated_at"`
+	WxPusherBound   bool    `json:"wxpusher_bound"`
+	WxPusherUID     string  `json:"wxpusher_uid,omitempty"`
+	GzhBound        bool    `json:"gzh_bound"`
+	GzhExpired      bool    `json:"gzh_expired,omitempty"`
+	GzhUnsubscribed bool    `json:"gzh_unsubscribed,omitempty"`
+	GzhExpireAt     int64   `json:"gzh_expire_at,omitempty"`
+	EnabledScripts  int     `json:"enabled_scripts,omitempty"`
+	CreatedAt       int64   `json:"created_at"`
+	UpdatedAt       int64   `json:"updated_at"`
+}
+
+type GzhBindingInfo struct {
+	Active         bool
+	Expired        bool
+	Unsubscribed   bool
+	EverBound      bool
+	GzhOpenID      string
+	BoundAt        int64
+	ExpireAt       int64
+	UnsubscribedAt int64
+	RemindedAt     int64
+}
+
+type ExpiringGzhAccount struct {
+	Account  WechatAccount
+	Binding  GzhBindingInfo
+}
+
+type ScriptRunLog struct {
+	ID              int64  `json:"id"`
+	WechatAccountID int64  `json:"wechat_account_id"`
+	ScriptKey       string `json:"script_key"`
+	Status          string `json:"status"`
+	Summary         string `json:"summary"`
+	Detail          string `json:"detail,omitempty"`
+	DurationMS      int64  `json:"duration_ms"`
+	StartedAt       int64  `json:"started_at"`
+	FinishedAt      int64  `json:"finished_at"`
+	DigestPushed    bool   `json:"digest_pushed"`
 }
 
 type WxPusherBinding struct {
@@ -238,6 +300,10 @@ func Open(path string) (*DB, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	// Safe idempotent migrations for pre-existing wx_bindings tables.
+	_, _ = db.ExecContext(ctx, "ALTER TABLE wx_bindings ADD COLUMN last_gzh_remind_at INTEGER NOT NULL DEFAULT 0")
+	_, _ = db.ExecContext(ctx, "ALTER TABLE wx_bindings ADD COLUMN unsubscribed INTEGER NOT NULL DEFAULT 0")
+	_, _ = db.ExecContext(ctx, "ALTER TABLE wx_bindings ADD COLUMN unsubscribed_at INTEGER NOT NULL DEFAULT 0")
 	out := &DB{sql: db}
 	if err = out.EnsureDefaultFeatures(ctx); err != nil {
 		_ = db.Close()
@@ -999,13 +1065,21 @@ func isDigits(s string) bool {
 	return true
 }
 
+const bindCodeTTLSeconds = 1800 // 30 minutes
+
 // CreateBindCode generates a unique 6-digit numeric bind code for a yyb account.
-// If an unbound code already exists for this account, it reuses it.
+// If an active (non-expired) unbound code already exists for this account, it reuses it.
 func (db *DB) CreateBindCode(ctx context.Context, accountID int64) (string, error) {
+	now := time.Now().Unix()
+	cutoff := now - bindCodeTTLSeconds
+	_, _ = db.sql.ExecContext(ctx,
+		"DELETE FROM wx_bindings WHERE wechat_account_id=? AND gzh_openid IS NULL AND created_at < ?",
+		accountID, cutoff,
+	)
 	var existing sql.NullString
 	err := db.sql.QueryRowContext(ctx,
-		"SELECT bind_code FROM wx_bindings WHERE wechat_account_id=? AND gzh_openid IS NULL ORDER BY created_at DESC LIMIT 1",
-		accountID,
+		"SELECT bind_code FROM wx_bindings WHERE wechat_account_id=? AND gzh_openid IS NULL AND created_at >= ? ORDER BY created_at DESC LIMIT 1",
+		accountID, cutoff,
 	).Scan(&existing)
 	if err == nil && existing.Valid {
 		return existing.String, nil
@@ -1014,7 +1088,7 @@ func (db *DB) CreateBindCode(ctx context.Context, accountID int64) (string, erro
 		code := randomBindCode()
 		_, err := db.sql.ExecContext(ctx,
 			"INSERT INTO wx_bindings(wechat_account_id, bind_code, created_at) VALUES(?,?,?)",
-			accountID, code, time.Now().Unix(),
+			accountID, code, now,
 		)
 		if err == nil {
 			return code, nil
@@ -1029,23 +1103,32 @@ func (db *DB) CreateBindCode(ctx context.Context, accountID int64) (string, erro
 	return "", fmt.Errorf("failed to generate unique bind code")
 }
 
-// BindWxUser binds a gzh openid to a yyb account via bind code.
+// BindWxUser binds a gzh openid to a yyb account via an active, non-expired bind code.
 func (db *DB) BindWxUser(ctx context.Context, bindCode, gzhOpenID string) (int64, error) {
+	now := time.Now().Unix()
+	cutoff := now - bindCodeTTLSeconds
 	res, err := db.sql.ExecContext(ctx,
-		"UPDATE wx_bindings SET gzh_openid=?, bound_at=? WHERE bind_code=? AND gzh_openid IS NULL",
-		gzhOpenID, time.Now().Unix(), bindCode,
+		"UPDATE wx_bindings SET gzh_openid=?, bound_at=?, last_gzh_remind_at=0, unsubscribed=0, unsubscribed_at=0 WHERE bind_code=? AND gzh_openid IS NULL AND created_at >= ?",
+		gzhOpenID, now, bindCode, cutoff,
 	)
 	if err != nil {
 		return 0, err
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
-		return 0, fmt.Errorf("无效的绑定码或已绑定")
+		return 0, fmt.Errorf("无效、已使用或已过期的绑定码，请在网页端重新生成")
 	}
 	var accID int64
 	err = db.sql.QueryRowContext(ctx,
 		"SELECT wechat_account_id FROM wx_bindings WHERE bind_code=?", bindCode,
 	).Scan(&accID)
+	if err == nil && accID > 0 {
+		// Remove stale unbound codes and older superseded bound rows for this account.
+		_, _ = db.sql.ExecContext(ctx,
+			"DELETE FROM wx_bindings WHERE wechat_account_id=? AND bind_code != ?",
+			accID, bindCode,
+		)
+	}
 	return accID, err
 }
 
@@ -1059,19 +1142,393 @@ func (db *DB) GetAccountByGzhOpenID(ctx context.Context, gzhOpenID string) (*Wec
 }
 
 // GetBindCodeStatus returns the latest bind code for an account and whether it is bound.
+// Bound rows take priority over unbound/pending rows.
 func (db *DB) GetBindCodeStatus(ctx context.Context, accountID int64) (bindCode string, gzhOpenID *string, err error) {
-	row := db.sql.QueryRowContext(ctx,
-		"SELECT bind_code, gzh_openid FROM wx_bindings WHERE wechat_account_id=? ORDER BY created_at DESC LIMIT 1",
-		accountID,
-	)
 	var gzh sql.NullString
+	err = db.sql.QueryRowContext(ctx,
+		"SELECT bind_code, gzh_openid FROM wx_bindings WHERE wechat_account_id=? AND gzh_openid IS NOT NULL AND gzh_openid != '' ORDER BY bound_at DESC LIMIT 1",
+		accountID,
+	).Scan(&bindCode, &gzh)
+	if err == nil && gzh.Valid && strings.TrimSpace(gzh.String) != "" {
+		v := gzh.String
+		return bindCode, &v, nil
+	}
+	cutoff := time.Now().Unix() - bindCodeTTLSeconds
+	row := db.sql.QueryRowContext(ctx,
+		"SELECT bind_code, gzh_openid FROM wx_bindings WHERE wechat_account_id=? AND gzh_openid IS NULL AND created_at >= ? ORDER BY created_at DESC LIMIT 1",
+		accountID, cutoff,
+	)
 	if err := row.Scan(&bindCode, &gzh); err != nil {
 		return "", nil, err
 	}
-	if gzh.Valid {
-		gzhOpenID = &gzh.String
+	if gzh.Valid && strings.TrimSpace(gzh.String) != "" {
+		v := gzh.String
+		gzhOpenID = &v
 	}
 	return bindCode, gzhOpenID, nil
+}
+
+// GetPendingBindCode returns an active (non-expired) unbound bind code for an account, if any.
+func (db *DB) GetPendingBindCode(ctx context.Context, accountID int64) (string, error) {
+	cutoff := time.Now().Unix() - bindCodeTTLSeconds
+	var code string
+	err := db.sql.QueryRowContext(ctx,
+		"SELECT bind_code FROM wx_bindings WHERE wechat_account_id=? AND gzh_openid IS NULL AND created_at >= ? ORDER BY created_at DESC LIMIT 1",
+		accountID, cutoff,
+	).Scan(&code)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return code, err
+}
+
+func computeGzhBindingInfo(gzhOpenID string, boundAt, remindedAt int64, unsubscribed bool, unsubscribedAt, ttlSeconds, now int64) GzhBindingInfo {
+	gzhOpenID = strings.TrimSpace(gzhOpenID)
+	if gzhOpenID == "" {
+		return GzhBindingInfo{}
+	}
+	info := GzhBindingInfo{
+		EverBound:      true,
+		GzhOpenID:      gzhOpenID,
+		BoundAt:        boundAt,
+		RemindedAt:     remindedAt,
+		Unsubscribed:   unsubscribed,
+		UnsubscribedAt: unsubscribedAt,
+	}
+	if unsubscribed {
+		info.Active = false
+		return info
+	}
+	if ttlSeconds <= 0 {
+		info.Active = true
+		return info
+	}
+	info.ExpireAt = boundAt + ttlSeconds
+	if boundAt > 0 && info.ExpireAt > now {
+		info.Active = true
+	} else {
+		info.Expired = true
+	}
+	return info
+}
+
+// gzhOpenIDVariants builds exact candidate gzh_openid keys for a raw WeChat MP OpenID
+// (or an IM-prefixed gid like "wxmp_oXXX"), avoiding unsafe SQL LIKE wildcards.
+func gzhOpenIDVariants(rawOrPrefixed string) []string {
+	s := strings.TrimSpace(rawOrPrefixed)
+	if s == "" {
+		return nil
+	}
+	raw := s
+	for _, pfx := range []string{"wxmp_", "wechatmp_", "wxpublic_", "gzh_", "wx_"} {
+		if len(s) > len(pfx) && strings.EqualFold(s[:len(pfx)], pfx) {
+			raw = s[len(pfx):]
+			break
+		}
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(v string) {
+		if v != "" && !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	add(s)
+	add(raw)
+	for _, pfx := range []string{"wxmp_", "wechatmp_", "wxpublic_", "gzh_", "wx_"} {
+		add(pfx + raw)
+	}
+	return out
+}
+
+// GetGzhBindingInfo returns detailed official account binding status with unsubscribe & TTL evaluation.
+func (db *DB) GetGzhBindingInfo(ctx context.Context, accountID int64, ttlSeconds int64) (GzhBindingInfo, error) {
+	var gzh sql.NullString
+	var bAt, rAt, unsub, unsubAt sql.NullInt64
+	err := db.sql.QueryRowContext(ctx,
+		`SELECT gzh_openid, bound_at, COALESCE(last_gzh_remind_at, 0), COALESCE(unsubscribed, 0), COALESCE(unsubscribed_at, 0)
+		 FROM wx_bindings
+		 WHERE wechat_account_id=? AND gzh_openid IS NOT NULL AND gzh_openid != ''
+		 ORDER BY bound_at DESC LIMIT 1`,
+		accountID,
+	).Scan(&gzh, &bAt, &rAt, &unsub, &unsubAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return GzhBindingInfo{}, nil
+	}
+	if err != nil {
+		return GzhBindingInfo{}, err
+	}
+	return computeGzhBindingInfo(gzh.String, bAt.Int64, rAt.Int64, unsub.Int64 != 0, unsubAt.Int64, ttlSeconds, time.Now().Unix()), nil
+}
+
+// RenewWxByGzhOpenID extends bound_at to now (and clears unsubscribed) for all accounts bound to gzhOpenID.
+func (db *DB) RenewWxByGzhOpenID(ctx context.Context, gzhOpenID string) (renewedAccounts int64, enabledScripts int, newBoundAt int64, err error) {
+	variants := gzhOpenIDVariants(gzhOpenID)
+	if len(variants) == 0 {
+		return 0, 0, 0, nil
+	}
+	placeholders := strings.Repeat("?,", len(variants))
+	placeholders = placeholders[:len(placeholders)-1]
+	now := time.Now().Unix()
+	args := make([]any, 0, len(variants)+1)
+	args = append(args, now)
+	for _, v := range variants {
+		args = append(args, v)
+	}
+	res, err := db.sql.ExecContext(ctx,
+		"UPDATE wx_bindings SET bound_at=?, last_gzh_remind_at=0, unsubscribed=0, unsubscribed_at=0 WHERE gzh_openid IN ("+placeholders+")",
+		args...,
+	)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return 0, 0, 0, nil
+	}
+	qArgs := make([]any, len(variants))
+	for i, v := range variants {
+		qArgs[i] = v
+	}
+	_ = db.sql.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM user_script_prefs
+		 WHERE enabled=1 AND wechat_account_id IN (
+		     SELECT DISTINCT wechat_account_id FROM wx_bindings WHERE gzh_openid IN (`+placeholders+`)
+		 )`,
+		qArgs...,
+	).Scan(&enabledScripts)
+	return n, enabledScripts, now, nil
+}
+
+// MarkGzhUnsubscribedByRawOpenID immediately marks matching bindings as unsubscribed when WeChat pushes
+// Event=unsubscribe through the transparent proxy, preserving script prefs so re-subscribing restores them.
+func (db *DB) MarkGzhUnsubscribedByRawOpenID(ctx context.Context, rawOpenID string) ([]WechatAccount, error) {
+	variants := gzhOpenIDVariants(rawOpenID)
+	if len(variants) == 0 {
+		return nil, nil
+	}
+	placeholders := strings.Repeat("?,", len(variants))
+	placeholders = placeholders[:len(placeholders)-1]
+
+	qArgs := make([]any, len(variants))
+	for i, v := range variants {
+		qArgs[i] = v
+	}
+	rows, err := db.sql.QueryContext(ctx,
+		selectAccountSQL+`
+		WHERE id IN (
+			SELECT DISTINCT wechat_account_id FROM wx_bindings
+			WHERE gzh_openid IN (`+placeholders+`) AND COALESCE(unsubscribed, 0) = 0
+		)`,
+		qArgs...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	var affected []WechatAccount
+	for rows.Next() {
+		acc, err := db.scanAccount(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		affected = append(affected, *acc)
+	}
+	rows.Close()
+	if len(affected) == 0 {
+		return nil, nil
+	}
+
+	now := time.Now().Unix()
+	uArgs := make([]any, 0, len(variants)+1)
+	uArgs = append(uArgs, now)
+	for _, v := range variants {
+		uArgs = append(uArgs, v)
+	}
+	if _, err := db.sql.ExecContext(ctx,
+		"UPDATE wx_bindings SET unsubscribed=1, unsubscribed_at=? WHERE gzh_openid IN ("+placeholders+")",
+		uArgs...,
+	); err != nil {
+		return nil, err
+	}
+	return affected, nil
+}
+
+// RestoreGzhSubscribedByRawOpenID automatically restores previously unsubscribed bindings when WeChat pushes
+// Event=subscribe for the same OpenID, seamlessly resuming their preserved MiniProgram scripts.
+func (db *DB) RestoreGzhSubscribedByRawOpenID(ctx context.Context, rawOpenID string) ([]WechatAccount, error) {
+	variants := gzhOpenIDVariants(rawOpenID)
+	if len(variants) == 0 {
+		return nil, nil
+	}
+	placeholders := strings.Repeat("?,", len(variants))
+	placeholders = placeholders[:len(placeholders)-1]
+
+	qArgs := make([]any, len(variants))
+	for i, v := range variants {
+		qArgs[i] = v
+	}
+	rows, err := db.sql.QueryContext(ctx,
+		selectAccountSQL+`
+		WHERE id IN (
+			SELECT DISTINCT wechat_account_id FROM wx_bindings
+			WHERE gzh_openid IN (`+placeholders+`) AND COALESCE(unsubscribed, 0) = 1
+		)`,
+		qArgs...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	var restored []WechatAccount
+	for rows.Next() {
+		acc, err := db.scanAccount(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		restored = append(restored, *acc)
+	}
+	rows.Close()
+	if len(restored) == 0 {
+		return nil, nil
+	}
+
+	now := time.Now().Unix()
+	uArgs := make([]any, 0, len(variants)+1)
+	uArgs = append(uArgs, now)
+	for _, v := range variants {
+		uArgs = append(uArgs, v)
+	}
+	if _, err := db.sql.ExecContext(ctx,
+		"UPDATE wx_bindings SET unsubscribed=0, unsubscribed_at=0, bound_at=?, last_gzh_remind_at=0 WHERE gzh_openid IN ("+placeholders+")",
+		uArgs...,
+	); err != nil {
+		return nil, err
+	}
+	return restored, nil
+}
+
+// UnbindWxByGzhOpenID permanently removes all official account bindings matching gzhOpenID (explicit unbind).
+func (db *DB) UnbindWxByGzhOpenID(ctx context.Context, gzhOpenID string) (int64, error) {
+	variants := gzhOpenIDVariants(gzhOpenID)
+	if len(variants) == 0 {
+		return 0, nil
+	}
+	placeholders := strings.Repeat("?,", len(variants))
+	placeholders = placeholders[:len(placeholders)-1]
+	args := make([]any, len(variants))
+	for i, v := range variants {
+		args[i] = v
+	}
+	res, err := db.sql.ExecContext(ctx, "DELETE FROM wx_bindings WHERE gzh_openid IN ("+placeholders+")", args...)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
+// UnbindWxByAccount revokes the official account binding for a specific YYB account.
+func (db *DB) UnbindWxByAccount(ctx context.Context, accountID int64) error {
+	_, err := db.sql.ExecContext(ctx, "DELETE FROM wx_bindings WHERE wechat_account_id=?", accountID)
+	return err
+}
+
+// ListGzhBindingSummaryMap returns unsubscribe- and TTL-aware binding status for every account that has ever bound GZH.
+func (db *DB) ListGzhBindingSummaryMap(ctx context.Context, ttlSeconds int64) (map[int64]GzhBindingInfo, error) {
+	rows, err := db.sql.QueryContext(ctx,
+		`SELECT wechat_account_id, gzh_openid, MAX(COALESCE(bound_at, 0)), MAX(COALESCE(last_gzh_remind_at, 0)),
+		        MAX(COALESCE(unsubscribed, 0)), MAX(COALESCE(unsubscribed_at, 0))
+		 FROM wx_bindings
+		 WHERE gzh_openid IS NOT NULL AND gzh_openid != ''
+		 GROUP BY wechat_account_id`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	now := time.Now().Unix()
+	out := map[int64]GzhBindingInfo{}
+	for rows.Next() {
+		var id int64
+		var gzh string
+		var bAt, rAt, unsub, unsubAt int64
+		if err := rows.Scan(&id, &gzh, &bAt, &rAt, &unsub, &unsubAt); err != nil {
+			return nil, err
+		}
+		out[id] = computeGzhBindingInfo(gzh, bAt, rAt, unsub != 0, unsubAt, ttlSeconds, now)
+	}
+	return out, rows.Err()
+}
+
+// ListExpiringGzhBindings returns active bound accounts (with >= 1 enabled script) whose GZH verification
+// will expire within warnWindowSeconds (or expired within the past 24h) and have not been reminded in this cycle.
+func (db *DB) ListExpiringGzhBindings(ctx context.Context, ttlSeconds, warnWindowSeconds int64) ([]ExpiringGzhAccount, error) {
+	if ttlSeconds <= 0 {
+		return nil, nil
+	}
+	now := time.Now().Unix()
+	rows, err := db.sql.QueryContext(ctx,
+		`SELECT wb.wechat_account_id, wb.gzh_openid, MAX(COALESCE(wb.bound_at, 0)) AS b_at, MAX(COALESCE(wb.last_gzh_remind_at, 0)) AS r_at
+		 FROM wx_bindings wb
+		 WHERE wb.gzh_openid IS NOT NULL AND wb.gzh_openid != ''
+		   AND COALESCE(wb.unsubscribed, 0) = 0
+		   AND EXISTS (SELECT 1 FROM user_script_prefs p WHERE p.wechat_account_id = wb.wechat_account_id AND p.enabled = 1)
+		 GROUP BY wb.wechat_account_id`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	type candidate struct {
+		accID int64
+		info  GzhBindingInfo
+	}
+	var cands []candidate
+	for rows.Next() {
+		var accID int64
+		var gzh string
+		var bAt, rAt int64
+		if err := rows.Scan(&accID, &gzh, &bAt, &rAt); err != nil {
+			return nil, err
+		}
+		info := computeGzhBindingInfo(gzh, bAt, rAt, false, 0, ttlSeconds, now)
+		if !info.EverBound || info.BoundAt <= 0 {
+			continue
+		}
+		if info.RemindedAt >= info.BoundAt {
+			continue
+		}
+		if info.ExpireAt <= now+warnWindowSeconds && info.ExpireAt >= now-86400 {
+			cands = append(cands, candidate{accID: accID, info: info})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	var out []ExpiringGzhAccount
+	for _, c := range cands {
+		acc, err := db.GetAccount(ctx, c.accID)
+		if err != nil || acc == nil {
+			continue
+		}
+		if acc.Status != nil && *acc.Status == "expired" {
+			continue
+		}
+		out = append(out, ExpiringGzhAccount{Account: *acc, Binding: c.info})
+	}
+	return out, nil
+}
+
+func (db *DB) MarkGzhBindingReminded(ctx context.Context, accountID int64, ts int64) error {
+	_, err := db.sql.ExecContext(ctx,
+		"UPDATE wx_bindings SET last_gzh_remind_at=? WHERE wechat_account_id=? AND gzh_openid IS NOT NULL AND gzh_openid != ''",
+		ts, accountID,
+	)
+	return err
 }
 
 // PushWxMessage adds a message to the wx_messages pool.
@@ -1228,5 +1685,276 @@ func (db *DB) MarkWxPusherNotified(ctx context.Context, accountID int64, kind st
 		return fmt.Errorf("unknown notify kind: %s", kind)
 	}
 	_, err := db.sql.ExecContext(ctx, query, ts, time.Now().Unix(), accountID)
+	return err
+}
+
+// ── User Script Preferences & Scheduled Execution Logs ────────────────────────
+
+func (db *DB) GetUserScriptPrefs(ctx context.Context, accountID int64) (map[string]bool, error) {
+	rows, err := db.sql.QueryContext(ctx,
+		"SELECT script_key, enabled FROM user_script_prefs WHERE wechat_account_id=?",
+		accountID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var key string
+		var enabled int64
+		if err := rows.Scan(&key, &enabled); err != nil {
+			return nil, err
+		}
+		out[key] = enabled != 0
+	}
+	return out, rows.Err()
+}
+
+func (db *DB) SetUserScriptPrefs(ctx context.Context, accountID int64, prefs map[string]bool) error {
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().Unix()
+	for key, enabled := range prefs {
+		v := int64(0)
+		if enabled {
+			v = 1
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO user_script_prefs(wechat_account_id, script_key, enabled, updated_at)
+			 VALUES(?, ?, ?, ?)
+			 ON CONFLICT(wechat_account_id, script_key) DO UPDATE SET enabled=excluded.enabled, updated_at=excluded.updated_at`,
+			accountID, key, v, now,
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ListEligibleAccountsForScript returns accounts that have enabled scriptKey,
+// have an active (non-expired) official account ("3DS电影") binding, and are not YYB-expired.
+func (db *DB) ListEligibleAccountsForScript(ctx context.Context, scriptKey string, ttlSeconds int64) ([]WechatAccount, error) {
+	minBoundAt := int64(0)
+	if ttlSeconds > 0 {
+		minBoundAt = time.Now().Unix() - ttlSeconds
+	}
+	rows, err := db.sql.QueryContext(ctx,
+		selectAccountSQL+`
+		WHERE id IN (
+			SELECT p.wechat_account_id
+			FROM user_script_prefs p
+			INNER JOIN wx_bindings wb ON wb.wechat_account_id = p.wechat_account_id
+			WHERE p.script_key = ?
+			  AND p.enabled = 1
+			  AND wb.gzh_openid IS NOT NULL
+			  AND wb.gzh_openid != ''
+			  AND COALESCE(wb.unsubscribed, 0) = 0
+			  AND (? <= 0 OR COALESCE(wb.bound_at, 0) > ?)
+		)
+		AND COALESCE(status, '') != 'expired'
+		ORDER BY id ASC`,
+		scriptKey, ttlSeconds, minBoundAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []WechatAccount
+	for rows.Next() {
+		acc, err := db.scanAccount(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *acc)
+	}
+	return out, rows.Err()
+}
+
+func (db *DB) ListEnabledScriptCountsByAccount(ctx context.Context) (map[int64]int, error) {
+	rows, err := db.sql.QueryContext(ctx,
+		"SELECT wechat_account_id, COUNT(*) FROM user_script_prefs WHERE enabled=1 GROUP BY wechat_account_id",
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]int{}
+	for rows.Next() {
+		var id int64
+		var cnt int
+		if err := rows.Scan(&id, &cnt); err != nil {
+			return nil, err
+		}
+		out[id] = cnt
+	}
+	return out, rows.Err()
+}
+
+func (db *DB) ListEnabledAccountCountsByScript(ctx context.Context, ttlSeconds int64) (map[string]int, error) {
+	minBoundAt := int64(0)
+	if ttlSeconds > 0 {
+		minBoundAt = time.Now().Unix() - ttlSeconds
+	}
+	rows, err := db.sql.QueryContext(ctx,
+		`SELECT p.script_key, COUNT(DISTINCT p.wechat_account_id)
+		 FROM user_script_prefs p
+		 INNER JOIN wx_bindings wb ON wb.wechat_account_id = p.wechat_account_id
+		 WHERE p.enabled = 1
+		   AND wb.gzh_openid IS NOT NULL
+		   AND wb.gzh_openid != ''
+		   AND COALESCE(wb.unsubscribed, 0) = 0
+		   AND (? <= 0 OR COALESCE(wb.bound_at, 0) > ?)
+		 GROUP BY p.script_key`,
+		ttlSeconds, minBoundAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var key string
+		var cnt int
+		if err := rows.Scan(&key, &cnt); err != nil {
+			return nil, err
+		}
+		out[key] = cnt
+	}
+	return out, rows.Err()
+}
+
+func (db *DB) RecordScriptRunLog(ctx context.Context, entry ScriptRunLog) error {
+	pushed := int64(0)
+	if entry.DigestPushed {
+		pushed = 1
+	}
+	_, err := db.sql.ExecContext(ctx,
+		`INSERT INTO script_run_logs(wechat_account_id, script_key, status, summary, detail, duration_ms, started_at, finished_at, digest_pushed)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		entry.WechatAccountID, entry.ScriptKey, entry.Status, entry.Summary, entry.Detail,
+		entry.DurationMS, entry.StartedAt, entry.FinishedAt, pushed,
+	)
+	if err != nil {
+		return err
+	}
+	// Keep at most 10 historical logs per (account, script) to prevent unbounded DB growth.
+	_, _ = db.sql.ExecContext(ctx,
+		`DELETE FROM script_run_logs
+		 WHERE wechat_account_id=? AND script_key=?
+		   AND id NOT IN (
+		       SELECT id FROM script_run_logs
+		       WHERE wechat_account_id=? AND script_key=?
+		       ORDER BY id DESC LIMIT 10
+		   )`,
+		entry.WechatAccountID, entry.ScriptKey, entry.WechatAccountID, entry.ScriptKey,
+	)
+	return nil
+}
+
+func (db *DB) GetLatestScriptRunsForAccount(ctx context.Context, accountID int64) (map[string]ScriptRunLog, error) {
+	rows, err := db.sql.QueryContext(ctx,
+		`SELECT l.id, l.wechat_account_id, l.script_key, l.status, l.summary, l.detail, l.duration_ms, l.started_at, l.finished_at, l.digest_pushed
+		 FROM script_run_logs l
+		 INNER JOIN (
+		     SELECT script_key, MAX(id) AS max_id
+		     FROM script_run_logs
+		     WHERE wechat_account_id=?
+		     GROUP BY script_key
+		 ) latest ON latest.max_id = l.id`,
+		accountID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]ScriptRunLog{}
+	for rows.Next() {
+		var r ScriptRunLog
+		var pushed int64
+		if err := rows.Scan(&r.ID, &r.WechatAccountID, &r.ScriptKey, &r.Status, &r.Summary, &r.Detail, &r.DurationMS, &r.StartedAt, &r.FinishedAt, &pushed); err != nil {
+			return nil, err
+		}
+		r.DigestPushed = pushed != 0
+		out[r.ScriptKey] = r
+	}
+	return out, rows.Err()
+}
+
+func (db *DB) ListUnpushedScriptRunLogs(ctx context.Context) ([]ScriptRunLog, error) {
+	rows, err := db.sql.QueryContext(ctx,
+		`SELECT id, wechat_account_id, script_key, status, summary, detail, duration_ms, started_at, finished_at, digest_pushed
+		 FROM script_run_logs
+		 WHERE digest_pushed = 0
+		 ORDER BY wechat_account_id ASC, finished_at ASC, id ASC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ScriptRunLog
+	for rows.Next() {
+		var r ScriptRunLog
+		var pushed int64
+		if err := rows.Scan(&r.ID, &r.WechatAccountID, &r.ScriptKey, &r.Status, &r.Summary, &r.Detail, &r.DurationMS, &r.StartedAt, &r.FinishedAt, &pushed); err != nil {
+			return nil, err
+		}
+		r.DigestPushed = pushed != 0
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (db *DB) MarkScriptRunLogsPushed(ctx context.Context, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx, "UPDATE script_run_logs SET digest_pushed=1 WHERE id=?", id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (db *DB) GetGlobalDisabledScripts(ctx context.Context) (map[string]bool, error) {
+	out := map[string]bool{}
+	var raw string
+	err := db.sql.QueryRowContext(ctx, "SELECT value FROM app_settings WHERE key='disabled_scripts'").Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out, nil
+}
+
+func (db *DB) SetGlobalDisabledScripts(ctx context.Context, disabled map[string]bool) error {
+	clean := map[string]bool{}
+	for k, v := range disabled {
+		if v && strings.TrimSpace(k) != "" {
+			clean[strings.TrimSpace(k)] = true
+		}
+	}
+	raw, err := json.Marshal(clean)
+	if err != nil {
+		return err
+	}
+	now := time.Now().Unix()
+	_, err = db.sql.ExecContext(ctx,
+		`INSERT INTO app_settings(key, value, updated_at) VALUES('disabled_scripts', ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`,
+		string(raw), now,
+	)
 	return err
 }
