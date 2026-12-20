@@ -1,18 +1,21 @@
 package qr
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
+	"errors"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
-	"net/http/httptrace"
 	"net/url"
 	"os"
 	"regexp"
@@ -21,22 +24,23 @@ import (
 	"sync"
 	"time"
 
+	"yyb_go/internal/gameassist"
 	"yyb_go/internal/pcmgr"
 	"yyb_go/internal/protocol"
+	"yyb_go/internal/qbbrowser"
 )
 
 const (
-	appID            = "wxd44977328b36e647"
-	oauthRedirectURI = "https://yybadaccess.3g.qq.com/pc_yyb/pcyyb_oauth?login_type=WX"
-	oauthScope       = "snsapi_login,snsapi_runtime_pcsdk"
-	callbackURL      = "https://yybadaccess.3g.qq.com/pc_yyb/pcyyb_oauth"
-	qrBase           = "https://open.weixin.qq.com/connect/qrcode/"
-	longPollBase     = "https://long.open.weixin.qq.com/connect/l/qrconnect"
-
-	appstoreUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0 CefView/1.0 (Windows; en-us) YYBAppClient/5.10.7600.6722 Safari/537.36"
+	AppID             = "wxd44977328b36e647"
+	OAuthRedirectURI  = "https://yybadaccess.3g.qq.com/pc_yyb/pcyyb_oauth?login_type=WX"
+	OAuthScope        = "snsapi_login,snsapi_runtime_pcsdk"
+	callbackURL       = "https://yybadaccess.3g.qq.com/pc_yyb/pcyyb_oauth"
+	appstoreUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0 CefView/1.0 (Windows; en-us) YYBAppClient/5.10.8300.6980 Safari/537.36"
 	appstoreReferer   = "https://open.weixin.qq.com/"
-
-	pcmgrRedirectURI = "https://security.guanjia.qq.com/login"
+	qrBase            = "https://open.weixin.qq.com/connect/qrcode/"
+	longPollBase      = "https://long.open.weixin.qq.com/connect/l/qrconnect"
+	qrPollWait        = 35 * time.Second
+	qrPollLimit       = 40 * time.Second
 )
 
 type ScanChannel struct {
@@ -49,17 +53,24 @@ type ScanChannel struct {
 func ScanChannels() []ScanChannel {
 	def := DefaultProduct()
 	return []ScanChannel{
-		{ID: "pcmgr", Name: "腾讯电脑管家", Description: "独立网关换票 · 约 30 天有效期", Recommended: def == "pcmgr"},
-		{ID: "appstore", Name: "腾讯应用宝", Description: "应用宝 OAuth 授权通道", Recommended: def == "appstore"},
+		{ID: "pcmgr", Name: "腾讯电脑管家", Description: "独立网关换票 · 约 30 天长效期", Recommended: def == "pcmgr"},
+		{ID: "appstore", Name: "腾讯应用宝", Description: "应用宝 PC 订阅通道 · 真实设备签发", Recommended: def == "appstore"},
+		{ID: "gameassist", Name: "腾讯手游助手", Description: "手游助手 v3 独立网关通道", Recommended: def == "gameassist"},
+		{ID: "qbbrowser", Name: "QQ浏览器", Description: "QQ浏览器 PBProxy 独立授权通道", Recommended: def == "qbbrowser"},
 	}
 }
 
 func DefaultProduct() string {
-	raw := strings.ToLower(strings.TrimSpace(os.Getenv("YYB_DEFAULT_SCAN_CHANNEL")))
-	if raw == "appstore" || raw == "yyb" {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("YYB_DEFAULT_SCAN_CHANNEL"))) {
+	case "appstore", "yyb":
 		return "appstore"
+	case "gameassist", "syzs":
+		return "gameassist"
+	case "qbbrowser", "qb":
+		return "qbbrowser"
+	default:
+		return "pcmgr"
 	}
-	return "pcmgr"
 }
 
 func NormalizeProduct(product string) (string, error) {
@@ -70,10 +81,16 @@ func NormalizeProduct(product string) (string, error) {
 		return "pcmgr", nil
 	case "appstore", "yyb":
 		return "appstore", nil
+	case "gameassist", "syzs":
+		return "gameassist", nil
+	case "qbbrowser", "qb":
+		return "qbbrowser", nil
 	default:
 		return "", fmt.Errorf("不支持的扫码通道: %s", product)
 	}
 }
+
+func isAppstoreProduct(product string) bool { return product == "" || product == "appstore" }
 
 var (
 	uuidRE = regexp.MustCompile(`/connect/qrcode/([^"'>\s]+)`)
@@ -85,10 +102,10 @@ type Session struct {
 	ID                 string
 	Product            string
 	ClientGUID         string
-	State              string
 	Qimei36            string
 	WXUUID             string
 	QRCodeURL          string
+	State              string
 	CreatedAt          time.Time
 	HTTPClient         *http.Client
 	Jar                http.CookieJar
@@ -99,7 +116,6 @@ type Session struct {
 	Status             string
 	Error              string
 	authError          error
-	deviceLink         *appstoreDeviceLink
 	mu                 sync.Mutex
 	pollMu             sync.Mutex
 	confirmMu          sync.Mutex
@@ -107,22 +123,26 @@ type Session struct {
 
 func (s *Session) Age() time.Duration { return time.Since(s.CreatedAt) }
 
-func (s *Session) Close() {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	link := s.deviceLink
-	s.deviceLink = nil
-	s.mu.Unlock()
-	link.Close()
-}
+// Close is retained as a safe lifecycle hook; resident device subscriptions are
+// governed by ReconcileDeviceSubscriptions / StopDeviceSubscription so confirming
+// a scan session does not tear down the account's active device subscription.
+func (s *Session) Close() {}
 
 func (s *Session) DeviceLinkAlive() bool {
+	if s == nil {
+		return false
+	}
+	st := LookupDeviceSubscription(s.Product, s.ClientGUID)
+	return st != nil && st.Connected
+}
+
+func (s *Session) HasAuthFailure() bool {
+	if s == nil {
+		return false
+	}
 	s.mu.Lock()
-	link := s.deviceLink
-	s.mu.Unlock()
-	return link.Alive()
+	defer s.mu.Unlock()
+	return s.authError != nil
 }
 
 func (s *Session) LockConfirm()   { s.confirmMu.Lock() }
@@ -160,56 +180,67 @@ type PollResult struct {
 }
 
 type Client struct {
-	timeout      time.Duration
-	proxyValue   string
-	loginBuffers *protocol.LoginBufferClient
-	offlineMint  bool
+	timeout        time.Duration
+	transport      http.RoundTripper
+	proxyValue     string
+	fallbackDirect bool
+	offlineMint    bool
+	loginBuffers   *protocol.LoginBufferClient
 }
 
 func NewClient(timeout time.Duration) *Client {
 	return NewClientWithProxy(timeout, "")
 }
 
-// subscribe、OAuth 回调与 login_buffer 必须共用同一代理出口，否则回调 403。
-func NewClientWithProxy(timeout time.Duration, proxyValue string) *Client {
-	c := &Client{
-		timeout:    timeout,
-		proxyValue: strings.TrimSpace(proxyValue),
+func NewClientWithTransport(timeout time.Duration, transport http.RoundTripper) *Client {
+	if transport == nil {
+		transport = http.DefaultTransport
 	}
-	c.loginBuffers = protocol.NewLoginBufferClientWithHTTPClient(
-		&http.Client{Timeout: timeout, Transport: c.httpTransport()}, timeout)
+	httpClient := &http.Client{Timeout: timeout, Transport: transport}
+	return &Client{
+		timeout:      timeout,
+		transport:    transport,
+		offlineMint:  true,
+		loginBuffers: protocol.NewLoginBufferClientWithHTTPClient(httpClient, timeout),
+	}
+}
+
+func NewClientWithProxy(timeout time.Duration, proxyValue string) *Client {
+	c, err := NewClientWithProxyFallback(timeout, proxyValue, false)
+	if err != nil {
+		httpClient := &http.Client{Timeout: timeout}
+		return &Client{
+			timeout:      timeout,
+			proxyValue:   strings.TrimSpace(proxyValue),
+			loginBuffers: protocol.NewLoginBufferClientWithHTTPClient(httpClient, timeout),
+		}
+	}
 	return c
+}
+
+func NewClientWithProxyFallback(timeout time.Duration, proxyValue string, fallbackDirect bool) (*Client, error) {
+	transport, err := protocol.NewHTTPTransport(proxyValue, fallbackDirect)
+	if err != nil {
+		return nil, err
+	}
+	httpClient := &http.Client{Timeout: timeout, Transport: transport}
+	return &Client{
+		timeout:        timeout,
+		transport:      transport,
+		proxyValue:     strings.TrimSpace(proxyValue),
+		fallbackDirect: fallbackDirect,
+		loginBuffers:   protocol.NewLoginBufferClientWithHTTPClient(httpClient, timeout),
+	}, nil
 }
 
 func (c *Client) dialOptions() appstoreDialOptions {
 	if c == nil {
 		return appstoreDialOptions{}
 	}
-	return appstoreDialOptions{ProxyValue: c.proxyValue, Timeout: c.timeout}
-}
-
-func (c *Client) httpTransport() http.RoundTripper {
-	if c == nil || c.proxyValue == "" {
-		return nil
-	}
-	proxyValue := c.proxyValue
-	timeout := c.timeout
-	return &http.Transport{
-		Proxy: nil,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, portText, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err
-			}
-			port, err := strconv.Atoi(portText)
-			if err != nil {
-				return nil, err
-			}
-			return protocol.DialTCP(ctx, host, port, timeout, proxyValue, false)
-		},
-		ForceAttemptHTTP2:     true,
-		TLSHandshakeTimeout:   timeout,
-		ResponseHeaderTimeout: timeout,
+	return appstoreDialOptions{
+		ProxyValue:     c.proxyValue,
+		FallbackDirect: c.fallbackDirect,
+		Timeout:        c.timeout,
 	}
 }
 
@@ -235,7 +266,6 @@ func (c *Client) GetQRCodeImageForProductWithDevice(ctx context.Context, product
 	}
 	data, err := c.FetchQRCodeImage(ctx, sess)
 	if err != nil {
-		sess.Close()
 		return ImageResult{}, err
 	}
 	return ImageResult{Session: sess, ImageBytes: data}, nil
@@ -243,6 +273,68 @@ func (c *Client) GetQRCodeImageForProductWithDevice(ctx context.Context, product
 
 func (c *Client) CreateSession(ctx context.Context) (*Session, error) {
 	return c.CreateSessionForProduct(ctx, DefaultProduct())
+}
+
+func OAuthURL(product string) (string, error) {
+	return oauthURLFor(product, nil)
+}
+
+func oauthURLFor(product string, device *appstoreDevice) (string, error) {
+	switch product {
+	case "", "appstore":
+		dev := device
+		if dev == nil {
+			resolved, err := resolveAppstoreDevice(context.Background(), "", "", appstoreDialOptions{}, true, false)
+			if err != nil {
+				return "", err
+			}
+			dev = &resolved
+		}
+		return "https://open.weixin.qq.com/connect/qrconnect?" + url.Values{
+			"appid":         {AppID},
+			"redirect_uri":  {OAuthRedirectURI},
+			"scope":         {OAuthScope},
+			"response_type": {"code"},
+			"state":         {dev.GUID},
+			"fast_login":    {"1"},
+			"self_redirect": {"true"},
+		}.Encode(), nil
+	case "pcmgr":
+		return "https://open.weixin.qq.com/connect/qrconnect?" + url.Values{
+			"appid":         {pcmgr.HostAppID},
+			"redirect_uri":  {"https://security.guanjia.qq.com/login"},
+			"response_type": {"code"},
+			"scope":         {"snsapi_login,snsapi_runtime_pcsdk"},
+			"state":         {"233"},
+			"self_redirect": {"true"},
+		}.Encode(), nil
+	case "qbbrowser":
+		state, err := randomHex(16)
+		if err != nil {
+			return "", err
+		}
+		return "https://open.weixin.qq.com/connect/qrconnect?" + url.Values{
+			"appid":         {qbbrowser.HostAppID},
+			"redirect_uri":  {"https://go.browser.qq.com/wx-login.html"},
+			"response_type": {"code"},
+			"scope":         {"snsapi_login,snsapi_runtime_pcsdk"},
+			"state":         {state},
+			"self_redirect": {"true"},
+		}.Encode(), nil
+	case "gameassist":
+		return "https://open.weixin.qq.com/connect/qrconnect?" + url.Values{
+			"appid":         {gameassist.OAuthAppID},
+			"redirect_uri":  {gameassist.OAuthRedirectURI + "?" + url.Values{"login_type": {"wx"}, "domain": {"1"}, "syzs_prefix": {""}}.Encode()},
+			"response_type": {"code"},
+			"scope":         {gameassist.OAuthScope},
+			"state":         {gameassist.RandomState()},
+			"fast_login":    {"1"},
+			"self_redirect": {"true"},
+			"style":         {"black"},
+		}.Encode(), nil
+	default:
+		return "", fmt.Errorf("不支持的扫码通道: %s", product)
+	}
 }
 
 func (c *Client) CreateSessionForProduct(ctx context.Context, product string) (*Session, error) {
@@ -255,101 +347,99 @@ func (c *Client) CreateSessionForProductWithDevice(ctx context.Context, product,
 		return nil, err
 	}
 	var device appstoreDevice
-	if resolvedProduct == "appstore" {
-		resolved, err := c.resolveDevice(ctx, boundGUID, boundQimei, true)
-		if err != nil {
-			return nil, err
+	appstore := isAppstoreProduct(resolvedProduct)
+	gameassistProduct := resolvedProduct == "gameassist"
+	if appstore || gameassistProduct {
+		if appstore {
+			resolved, err := c.resolveDevice(ctx, boundGUID, boundQimei, true)
+			if err != nil {
+				return nil, err
+			}
+			device = resolved
+			source := "new"
+			if RealAppstoreQimei36() != "" {
+				source = "env"
+			} else if strings.TrimSpace(boundGUID) != "" && strings.EqualFold(strings.TrimSpace(boundGUID), device.GUID) {
+				source = "bound"
+			}
+			log.Printf("yyb-scan: product=appstore guid=%s qimei36=%s source=%s 设备已登记", shortGUID(device.GUID), shortID(device.Qimei36), source)
+		} else {
+			resolved, err := resolveGameAssistDevice(ctx, boundGUID, boundQimei, c.dialOptions(), true, c.offlineMint)
+			if err != nil {
+				return nil, err
+			}
+			device = resolved
 		}
-		device = resolved
+	}
+	oauth, err := oauthURLFor(resolvedProduct, &device)
+	if err != nil {
+		return nil, err
 	}
 	jar, err := cookiejar.New(nil)
 	if err != nil {
-		device.Link.Close()
 		return nil, err
 	}
-	hc := &http.Client{Timeout: c.timeout, Jar: jar, Transport: c.httpTransport()}
-
-	var (
-		state      string
-		clientGUID string
-		qimei36    string
-		oauth      string
-		ua         = "Mozilla/5.0"
-	)
-
-	switch resolvedProduct {
-	case "pcmgr":
-		state = "233"
-		clientGUID, err = randomHex(16)
-		if err != nil {
-			return nil, err
-		}
-		oauth = "https://open.weixin.qq.com/connect/qrconnect?" + url.Values{
-			"appid":         {pcmgr.HostAppID},
-			"redirect_uri":  {pcmgrRedirectURI},
-			"response_type": {"code"},
-			"scope":         {oauthScope},
-			"state":         {state},
-			"self_redirect": {"true"},
-		}.Encode()
-	default:
-		state = device.GUID
-		clientGUID = device.GUID
-		qimei36 = device.Qimei36
-		if qimei36 == "" {
-			device.Link.Close()
-			return nil, fmt.Errorf("应用宝设备缺少 qimei36")
-		}
-		ua = appstoreUserAgent
-		oauth = "https://open.weixin.qq.com/connect/qrconnect?" + url.Values{
-			"appid":         {appID},
-			"redirect_uri":  {oauthRedirectURI},
-			"scope":         {oauthScope},
-			"response_type": {"code"},
-			"state":         {state},
-			"fast_login":    {"1"},
-			"self_redirect": {"true"},
-		}.Encode()
-	}
-
+	hc := &http.Client{Timeout: c.timeout, Jar: jar, Transport: c.transport}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, oauth, nil)
 	if err != nil {
-		device.Link.Close()
 		return nil, err
 	}
-	req.Header.Set("User-Agent", ua)
+	req.Header.Set("User-Agent", "Mozilla/5.0")
+	if appstore {
+		req.Header.Set("User-Agent", appstoreUserAgent)
+	}
+	if gameassistProduct {
+		req.Header.Set("User-Agent", gameassist.CefViewUserAgent)
+	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		device.Link.Close()
 		return nil, err
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	m := uuidRE.FindStringSubmatch(string(body))
 	if len(m) < 2 {
-		device.Link.Close()
 		return nil, fmt.Errorf("failed to parse WeChat QR uuid")
 	}
 	id, err := randomHex(16)
 	if err != nil {
-		device.Link.Close()
 		return nil, err
 	}
 	wxuuid := m[1]
+	state := ""
+	if parsed, perr := url.Parse(oauth); perr == nil {
+		state = parsed.Query().Get("state")
+	}
+	guid := ""
+	qimei36 := ""
+	if appstore {
+		guid = device.GUID
+		state = device.GUID
+		qimei36 = device.Qimei36
+		if qimei36 == "" {
+			qimei36 = EffectiveAppstoreQimei36(guid, "")
+		}
+	} else if gameassistProduct {
+		guid = device.GUID
+		qimei36 = device.Qimei36
+	} else {
+		guid, err = randomHex(16)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return &Session{
 		ID:         id,
 		Product:    resolvedProduct,
-		ClientGUID: clientGUID,
-		State:      state,
+		ClientGUID: guid,
 		Qimei36:    qimei36,
 		WXUUID:     wxuuid,
 		QRCodeURL:  qrBase + wxuuid,
+		State:      state,
 		CreatedAt:  time.Now(),
 		HTTPClient: hc,
 		Jar:        jar,
 		Status:     "pending",
-
-		deviceLink: device.Link,
 	}, nil
 }
 
@@ -366,7 +456,14 @@ func (c *Client) FetchQRCodeImage(ctx context.Context, sess *Session) ([]byte, e
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("QR image HTTP %d", resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateQRCodeImage(data); err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 func (c *Client) PollQRCode(ctx context.Context, sess *Session) (PollResult, error) {
@@ -378,12 +475,12 @@ func (c *Client) PollQRCode(ctx context.Context, sess *Session) (PollResult, err
 		sess.mu.Unlock()
 		return PollResult{Status: "confirmed"}, nil
 	}
-	if sess.authError != nil {
-		err := sess.authError
+	var callback *AppstoreCallbackError
+	if errors.As(sess.authError, &callback) {
 		sess.mu.Unlock()
-		return PollResult{}, err
+		return PollResult{}, callback
 	}
-	if sess.AuthorizeCode != "" {
+	if sess.AuthorizeCode != "" || sess.Credentials != nil {
 		code := 405
 		authCode := sess.AuthorizeCode
 		sess.mu.Unlock()
@@ -397,31 +494,34 @@ func (c *Client) PollQRCode(ctx context.Context, sess *Session) (PollResult, err
 		"uuid": {wxUUID},
 		"_":    {strconv.FormatInt(time.Now().UnixMilli(), 10)},
 	}.Encode()
-	reqCtx, cancel := context.WithTimeout(ctx, 28*time.Second)
+	reqCtx, cancel := context.WithTimeout(ctx, qrPollWait)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, u, nil)
 	if err != nil {
 		return PollResult{}, err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0")
-	resp, err := hc.Do(req)
+	pollClient := *hc
+	if pollClient.Timeout == 0 || pollClient.Timeout < qrPollLimit {
+		pollClient.Timeout = qrPollLimit
+	}
+	resp, err := pollClient.Do(req)
 	if err != nil {
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			sess.mu.Lock()
+			sess.Status = "pending"
+			sess.mu.Unlock()
+			return PollResult{Status: "pending"}, nil
+		}
 		return PollResult{}, err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	body, _ := io.ReadAll(resp.Body)
 	text := string(body)
 	errcode, code := parsePoll(text)
 
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
-	if sess.LoginBuffer != "" {
-		return PollResult{Status: "confirmed"}, nil
-	}
-	if sess.AuthorizeCode != "" {
-		c405 := 405
-		return PollResult{Status: "authorized", ErrCode: &c405, Code: sess.AuthorizeCode}, nil
-	}
 	switch {
 	case errcode != nil && *errcode == 408:
 		sess.Status = "pending"
@@ -440,10 +540,12 @@ func (c *Client) PollQRCode(ctx context.Context, sess *Session) (PollResult, err
 		sess.Status = "authorized"
 		return PollResult{Status: "authorized", ErrCode: errcode, Code: code}, nil
 	default:
+		sess.Status = "unknown"
 		if len(text) > 200 {
 			text = text[:200]
 		}
-		return PollResult{}, fmt.Errorf("unexpected WeChat QR poll response (HTTP %d)", resp.StatusCode)
+		sess.Error = text
+		return PollResult{Status: "unknown", ErrCode: errcode, Code: code, Message: text}, nil
 	}
 }
 
@@ -462,32 +564,94 @@ func (c *Client) GetLoginBuffer(ctx context.Context, sess *Session) (protocol.Lo
 	if sess.Product == "pcmgr" {
 		if sess.Credentials == nil {
 			pc, err := pcmgr.ExchangeCode(ctx, sess.HTTPClient, sess.AuthorizeCode, sess.ClientGUID)
-			sess.AuthorizeCode = ""
 			if err != nil {
+				sess.AuthorizeCode = ""
 				sess.authError = err
 				return protocol.LoginBufferResult{}, err
 			}
-			expiresAt := pc.NextRenewAt()
-			expiresIn := expiresAt - pc.RenewedAt
-			if expiresIn <= 0 {
-				expiresIn = 86400
-			}
+			sess.AuthorizeCode = ""
 			sess.Credentials = &protocol.LoginBufferCredentials{
-				Provider:  "pcmgr",
-				PCMgr:     pc,
-				OpenID:    pc.Identity(),
-				Nickname:  pc.Nickname,
-				ExpiresAt: expiresAt,
-				ExpiresIn: expiresIn,
+				Provider:               "pcmgr",
+				PCMgr:                  pc,
+				OpenID:                 pc.Identity(),
+				Nickname:               pc.Nickname,
+				ExpiresAt:              pc.NextRenewAt(),
+				ExpiresIn:              pc.NextRenewAt() - pc.RenewedAt,
+				RefreshTokenObservedAt: time.Now().Unix(),
 			}
 		}
-		lb, err := c.loginBuffers.FetchLoginBuffer(ctx, *sess.Credentials)
+		buffer, err := c.loginBuffers.FetchLoginBuffer(ctx, *sess.Credentials)
 		if err != nil {
 			return protocol.LoginBufferResult{}, err
 		}
-		sess.LoginBuffer = lb
+		sess.LoginBuffer = buffer
 		sess.Status = "confirmed"
-		return protocol.LoginBufferResult{LoginBuffer: lb, Credentials: *sess.Credentials}, nil
+		return protocol.LoginBufferResult{LoginBuffer: buffer, Credentials: *sess.Credentials}, nil
+	}
+	if sess.Product == "qbbrowser" {
+		if sess.Credentials == nil {
+			result, err := qbbrowser.ExchangeCode(ctx, sess.HTTPClient, sess.AuthorizeCode)
+			if err != nil {
+				sess.AuthorizeCode = ""
+				sess.authError = err
+				return protocol.LoginBufferResult{}, err
+			}
+			sess.AuthorizeCode = ""
+			expiresAt := int64(0)
+			if result.ExpiresIn > 0 {
+				expiresAt = time.Now().Unix() + result.ExpiresIn
+			}
+			sess.Credentials = &protocol.LoginBufferCredentials{
+				Provider:               "qbbrowser",
+				QBBrowser:              result.Credentials,
+				OpenID:                 result.Credentials.Identity(),
+				AccessToken:            result.Credentials.QBAccessToken,
+				RefreshToken:           result.Credentials.WXRefreshToken,
+				ExpiresIn:              result.ExpiresIn,
+				ExpiresAt:              expiresAt,
+				ExpirySource:           "upstream",
+				LoginType:              "WX",
+				RefreshTokenObservedAt: time.Now().Unix(),
+			}
+		}
+		buffer, err := c.loginBuffers.FetchLoginBuffer(ctx, *sess.Credentials)
+		if err != nil {
+			return protocol.LoginBufferResult{}, err
+		}
+		sess.LoginBuffer, sess.Status = buffer, "confirmed"
+		return protocol.LoginBufferResult{LoginBuffer: buffer, Credentials: *sess.Credentials}, nil
+	}
+	if sess.Product == "gameassist" {
+		if sess.Credentials == nil {
+			ga, err := gameassist.ExchangeCodeWithDevice(ctx, sess.HTTPClient, sess.AuthorizeCode, sess.State, sess.ClientGUID, sess.Qimei36)
+			if err != nil {
+				sess.AuthorizeCode = ""
+				sess.authError = err
+				return protocol.LoginBufferResult{}, err
+			}
+			sess.AuthorizeCode = ""
+			sess.Credentials = &protocol.LoginBufferCredentials{
+				Provider:               "gameassist",
+				OpenID:                 ga.OpenID,
+				AccessToken:            ga.AccessToken,
+				RefreshToken:           ga.RefreshToken,
+				LoginType:              defaultString(ga.LoginType, "WX"),
+				Nickname:               ga.Nickname,
+				ExpiresAt:              ga.ExpiresAt,
+				ExpiresIn:              ga.ExpiresIn,
+				RefreshTokenObservedAt: time.Now().Unix(),
+				ExpirySource:           ga.ExpirySource,
+				DeviceGUID:             sess.ClientGUID,
+				DeviceQimei36:          sess.Qimei36,
+			}
+		}
+		buffer, err := c.loginBuffers.FetchLoginBuffer(ctx, *sess.Credentials)
+		if err != nil {
+			return protocol.LoginBufferResult{}, err
+		}
+		sess.LoginBuffer = buffer
+		sess.Status = "confirmed"
+		return protocol.LoginBufferResult{LoginBuffer: buffer, Credentials: *sess.Credentials}, nil
 	}
 	if sess.Credentials == nil {
 		creds, err := exchangeAppstore(ctx, sess)
@@ -521,22 +685,19 @@ func (e *AppstoreCallbackError) Error() string {
 }
 
 func exchangeAppstore(ctx context.Context, sess *Session) (protocol.LoginBufferCredentials, error) {
-	if err := sess.deviceLink.Verify(ctx); err != nil {
-		return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{Reason: "应用宝设备登记连接不可用: " + err.Error()}
-	}
 	guid := strings.TrimSpace(sess.ClientGUID)
 	if guid == "" {
 		guid = strings.TrimSpace(sess.State)
 	}
 	if guid == "" {
-		return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{Reason: "缺少授权会话状态（state）"}
+		return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{Reason: "缺少授权会话状态"}
 	}
 	sess.ClientGUID, sess.State = guid, guid
-	qimei36 := normalizeAppstoreQimei36(sess.Qimei36)
+	qimei36 := strings.TrimSpace(sess.Qimei36)
 	if qimei36 == "" {
-		return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{Reason: "应用宝会话缺少设备 qimei36"}
+		qimei36 = EffectiveAppstoreQimei36(guid, "")
+		sess.Qimei36 = qimei36
 	}
-	sess.Qimei36 = qimei36
 	cb := callbackURL + "?" + url.Values{
 		"login_type": {"WX"},
 		"code":       {sess.AuthorizeCode},
@@ -544,64 +705,44 @@ func exchangeAppstore(ctx context.Context, sess *Session) (protocol.LoginBufferC
 	}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cb, nil)
 	if err != nil {
-		return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{Reason: "无法创建回调请求"}
+		return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{Reason: "无法创建请求"}
 	}
 	req.Header.Set("User-Agent", appstoreUserAgent)
 	req.Header.Set("Referer", appstoreReferer)
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7")
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	req.Header.Set("Upgrade-Insecure-Requests", "1")
+	req.Header.Set("Sec-Fetch-Dest", "document")
+	req.Header.Set("Sec-Fetch-Mode", "navigate")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	req.Header.Set("Sec-Fetch-User", "?1")
 	for _, ck := range appstoreDeviceCookies(guid, qimei36) {
 		req.AddCookie(&http.Cookie{Name: ck.Name, Value: ck.Value})
 	}
-	trace := &httptrace.ClientTrace{
-		GotConn: func(info httptrace.GotConnInfo) {
-			if info.Conn != nil {
-				log.Printf("[OAuth回调] guid=%s 连接 local=%s remote=%s reused=%v",
-					shortGUID(guid), info.Conn.LocalAddr(), info.Conn.RemoteAddr(), info.Reused)
-			}
-		},
-	}
-	req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
-	log.Printf("[OAuth回调] guid=%s 发起回调 code_len=%d qimei36=%s…", shortGUID(guid), len(sess.AuthorizeCode), qimei36[:8])
 	resp, err := sess.HTTPClient.Do(req)
 	if err != nil {
 		return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{Reason: "网络请求中断，授权结果未知"}
 	}
+	log.Printf("yyb-callback: guid=%s qimei36=%s 回调响应 HTTP %d", shortGUID(guid), shortID(qimei36), resp.StatusCode)
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
 	_ = resp.Body.Close()
-	log.Printf("[OAuth回调] guid=%s 回调响应 HTTP %d", shortGUID(guid), resp.StatusCode)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		log.Printf("[OAuth回调] guid=%s 失败响应体: %s", shortGUID(guid), strings.TrimSpace(string(body)))
+		log.Printf("yyb-callback: guid=%s 失败响应体: %s", shortGUID(guid), strings.TrimSpace(string(body)))
 		redirected := resp.Request != nil && resp.Request.Response != nil
 		reason := "上游返回异常状态"
 		if resp.StatusCode == http.StatusForbidden {
-			var upstream struct {
-				Code int    `json:"code"`
-				Msg  string `json:"msg"`
-			}
-			_ = json.Unmarshal(body, &upstream)
-			if upstream.Code == -107 {
-				reason = "回调被拒绝（-107 RC_NO_AUTH_ERR：网关未认可本次授权上下文，常见原因为设备 qimei36 非真实 PC 型或与登记不一致），账号未保存"
-			} else {
-				reason = "回调被拒绝：设备 subscribe 长连接不在线或 guid 未登记，账号未保存"
-			}
+			reason = "回调请求被拒绝（设备标识无效或未登记），账号未保存"
 			if redirected {
-				reason = "回调跳转后的请求被拒绝（设备登记连接不在线），账号未保存"
-			}
-			if linkErr := sess.deviceLink.Err(); linkErr != nil {
-				log.Printf("[OAuth回调] HTTP 403，设备登记连接状态: %v", linkErr)
-			} else {
-				log.Printf("[OAuth回调] HTTP 403 且本地 subscribe 连接在线，对照上方 subscribe 与回调的 local/remote 及 proxy 模式排查出口不一致")
+				reason = "回调跳转后的请求被拒绝，账号未保存"
 			}
 		}
-		return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{
-			Status: resp.StatusCode, Reason: reason, Redirected: redirected,
-		}
+		return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{Status: resp.StatusCode, Reason: reason, Redirected: redirected}
 	}
 	creds, err := credentialsFromJar(sess.Jar, cb)
 	if err != nil {
-		return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{
-			Status: resp.StatusCode, Reason: "未收到必要的登录 Cookie（openid / accesstoken）",
-		}
+		return protocol.LoginBufferCredentials{}, &AppstoreCallbackError{Status: resp.StatusCode, Reason: "未收到必要的登录 Cookie"}
 	}
+	creds.Provider = "appstore"
 	creds.DeviceGUID = guid
 	creds.DeviceQimei36 = qimei36
 	return creds, nil
@@ -612,7 +753,25 @@ func (c *Client) RefreshLoginBuffer(ctx context.Context, creds protocol.LoginBuf
 }
 
 func DataURIJPEG(data []byte) string {
-	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data)
+	return DataURIImage(data)
+}
+
+func DataURIImage(data []byte) string {
+	mime := http.DetectContentType(data)
+	if !strings.HasPrefix(mime, "image/") {
+		mime = "image/jpeg"
+	}
+	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
+}
+
+func validateQRCodeImage(data []byte) error {
+	if len(data) == 0 {
+		return fmt.Errorf("微信二维码接口返回空内容，可能被网络或代理拦截")
+	}
+	if _, format, err := image.DecodeConfig(bytes.NewReader(data)); err != nil {
+		return fmt.Errorf("微信二维码接口返回的不是有效图片，可能被网络或代理拦截（%s）", format)
+	}
+	return nil
 }
 
 func parsePoll(text string) (*int, string) {
@@ -645,7 +804,6 @@ func credentialsFromJar(jar http.CookieJar, rawURL string) (protocol.LoginBuffer
 	if openid == "" || accessToken == "" {
 		return protocol.LoginBufferCredentials{}, fmt.Errorf("OAuth callback did not set required cookies")
 	}
-	log.Printf("[OAuth回调] openid=%s refreshtoken为空=%v expires_in=%s", openid, values["refreshtoken"] == "", values["expires_in"])
 	expiresIn := int64(7200)
 	if values["expires_in"] != "" {
 		if n, err := strconv.ParseInt(values["expires_in"], 10, 64); err == nil && n > 0 {
@@ -653,6 +811,7 @@ func credentialsFromJar(jar http.CookieJar, rawURL string) (protocol.LoginBuffer
 		}
 	}
 	return protocol.LoginBufferCredentials{
+		Provider:          "appstore",
 		OpenID:            openid,
 		AccessToken:       accessToken,
 		RefreshToken:      values["refreshtoken"],
