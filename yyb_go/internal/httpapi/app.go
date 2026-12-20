@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 	httpSwagger "github.com/swaggo/http-swagger/v2"
 
+	"yyb_go/internal/gameassist"
 	"yyb_go/internal/pcmgr"
 	"yyb_go/internal/protocol"
 	"yyb_go/internal/qr"
@@ -27,31 +29,35 @@ import (
 )
 
 type Config struct {
-	ResourceRoot      string
-	DBFilename        string
-	TCPProxy          string
-	SessionTTL        time.Duration
-	KeepAliveInterval time.Duration
-	KeepAliveAhead    time.Duration
-	RequestTimeout    time.Duration
-	AvatarTimeout     time.Duration
-	ScanTimeout       time.Duration
-	QRSessionTTL      time.Duration
-	APIToken          string
-	AllowedIPs        []string
-	TGBotToken        string
-	TGAdminIDs        []int64
-	WebUser           string
-	WebPass           string
-	WxGzhLink         string
-	WxGzhName         string
-	WxPusherAppToken  string
-	WxPusherAppName   string
-	WxPusherBaseURL   string
-	AutopostURL       string
-	AutopostToken     string
-	WebDomain         string
-	ListenPort        int
+	ResourceRoot           string
+	DBFilename             string
+	TCPProxy               string
+	TCPProxyFallbackDirect bool
+	SessionTTL             time.Duration
+	KeepAliveInterval      time.Duration
+	KeepAliveAhead         time.Duration
+	AppstorePingInterval   time.Duration
+	AppstorePingTimeout    time.Duration
+	CORSAllowOrigins       string
+	RequestTimeout         time.Duration
+	AvatarTimeout          time.Duration
+	ScanTimeout            time.Duration
+	QRSessionTTL           time.Duration
+	APIToken               string
+	AllowedIPs             []string
+	TGBotToken             string
+	TGAdminIDs             []int64
+	WebUser                string
+	WebPass                string
+	WxGzhLink              string
+	WxGzhName              string
+	WxPusherAppToken       string
+	WxPusherAppName        string
+	WxPusherBaseURL        string
+	AutopostURL            string
+	AutopostToken          string
+	WebDomain              string
+	ListenPort             int
 }
 
 type App struct {
@@ -63,12 +69,15 @@ type App struct {
 	tgBot     *tgbot.Bot
 	webAuth   *WebSessionManager
 	wxpSecret string
+	codeBurst *codeBurstLimiter
 
-	mu           sync.Mutex
-	qrSessions   map[string]*qr.Session
-	ualFailUntil map[int64]time.Time
-	wxpSessions  map[int64]*wxPusherQRSession
-	wxpLastTest  map[int64]time.Time
+	mu                     sync.Mutex
+	qrSessions             map[string]*qr.Session
+	qrSessionTargetAccount map[string]int64
+	rejectedAccountDevices map[int64]string
+	ualFailUntil           map[int64]time.Time
+	wxpSessions            map[int64]*wxPusherQRSession
+	wxpLastTest            map[int64]time.Time
 }
 
 var swaggerDocsHandler = httpSwagger.Handler(
@@ -103,6 +112,11 @@ func NewApp(cfg Config) (*App, error) {
 	if cfg.QRSessionTTL == 0 {
 		cfg.QRSessionTTL = 10 * time.Minute
 	}
+	if cfg.CORSAllowOrigins == "" {
+		cfg.CORSAllowOrigins = os.Getenv("YYB_CORS_ALLOW_ORIGINS")
+	}
+	qr.ConfigureAppstoreSubscription(cfg.AppstorePingInterval, cfg.AppstorePingTimeout)
+
 	res, err := ensureResources(cfg.ResourceRoot)
 	if err != nil {
 		return nil, err
@@ -119,25 +133,39 @@ func NewApp(cfg Config) (*App, error) {
 	poolCfg.SessionTTL = cfg.SessionTTL
 	poolCfg.ShortlinkTimeout = cfg.RequestTimeout
 	poolCfg.TCPProxy = cfg.TCPProxy
+	if cfg.TCPProxy != "" {
+		poolCfg.TCPProxyFallbackDirect = cfg.TCPProxyFallbackDirect
+	}
 	pool := protocol.NewPool(poolCfg, db)
+	qrClient, qrErr := qr.NewClientWithProxyFallback(cfg.RequestTimeout, cfg.TCPProxy, poolCfg.TCPProxyFallbackDirect)
+	if qrErr != nil {
+		_ = db.Close()
+		return nil, qrErr
+	}
 	webAuth := NewWebSessionManager(cfg.WebUser, cfg.WebPass)
 	wxpSecret, _ := db.EnsureDeviceSeed(context.Background())
 	return &App{
-		cfg:          cfg,
-		resources:    res,
-		db:           db,
-		pool:         pool,
-		qr:           qr.NewClientWithProxy(cfg.RequestTimeout, cfg.TCPProxy),
-		qrSessions:   map[string]*qr.Session{},
-		ualFailUntil: map[int64]time.Time{},
-		wxpSessions:  map[int64]*wxPusherQRSession{},
-		wxpLastTest:  map[int64]time.Time{},
-		webAuth:      webAuth,
-		wxpSecret:    wxpSecret,
+		cfg:                    cfg,
+		resources:              res,
+		db:                     db,
+		pool:                   pool,
+		qr:                     qrClient,
+		codeBurst:              newCodeBurstLimiterFromEnv(),
+		qrSessions:             map[string]*qr.Session{},
+		qrSessionTargetAccount: map[string]int64{},
+		rejectedAccountDevices: map[int64]string{},
+		ualFailUntil:           map[int64]time.Time{},
+		wxpSessions:            map[int64]*wxPusherQRSession{},
+		wxpLastTest:            map[int64]time.Time{},
+		webAuth:                webAuth,
+		wxpSecret:              wxpSecret,
 	}, nil
 }
 
 func (a *App) StartAutoRefresh(ctx context.Context) {
+	// Always reconcile resident Appstore/GameAssist device subscriptions every 30s.
+	go a.runSubscriptionReconcileLoop(ctx)
+
 	if a.cfg.KeepAliveInterval < 0 {
 		log.Printf("[autoRefresh] disabled by configuration")
 		return
@@ -162,6 +190,82 @@ func (a *App) StartAutoRefresh(ctx context.Context) {
 			a.runAutoRefreshSafe(ctx)
 		}
 	}
+}
+
+func (a *App) runSubscriptionReconcileLoop(ctx context.Context) {
+	a.runReconcileSafe(ctx)
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			a.runReconcileSafe(ctx)
+		}
+	}
+}
+
+func (a *App) runReconcileSafe(ctx context.Context) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[deviceSubscribe] recovered panic: %v\n%s", r, string(debug.Stack()))
+		}
+	}()
+	a.reconcileDeviceSubscriptions(ctx)
+}
+
+func (a *App) reconcileDeviceSubscriptions(ctx context.Context) {
+	if a.db == nil {
+		return
+	}
+	accounts, err := a.db.ListAccounts(ctx)
+	if err != nil {
+		return
+	}
+	realQimei := qr.RealAppstoreQimei36()
+	desired := make([]qr.DesiredDeviceSubscription, 0, len(accounts))
+	for _, acc := range accounts {
+		if acc == nil || (acc.Status != nil && *acc.Status == "expired") {
+			continue
+		}
+		ch := acc.ScanChannel()
+		if ch != "appstore" && ch != "gameassist" {
+			continue
+		}
+		guid, qimei := accountDeviceIdentity(acc)
+		if strings.TrimSpace(guid) == "" || a.isRejectedAccountDevice(acc.ID, guid) {
+			continue
+		}
+		if ch == "appstore" {
+			if realQimei != "" {
+				qimei = realQimei
+			} else if qimei == "" || qr.IsLegacySharedAppstoreQimei36(qimei) || !qr.IsPCAppstoreQimei36(qimei) {
+				continue
+			}
+		}
+		desired = append(desired, qr.DesiredDeviceSubscription{
+			Product:        ch,
+			GUID:           guid,
+			Qimei36:        qimei,
+			ProxyValue:     a.cfg.TCPProxy,
+			FallbackDirect: a.cfg.TCPProxyFallbackDirect,
+		})
+	}
+
+	a.mu.Lock()
+	keepKeys := make(map[string]struct{}, len(a.qrSessions))
+	for _, sess := range a.qrSessions {
+		if sess == nil || sess.Age() > a.cfg.QRSessionTTL || sess.HasAuthFailure() {
+			continue
+		}
+		if key, ok := qr.DeviceSubscriptionKey(sess.Product, sess.ClientGUID); ok {
+			keepKeys[key] = struct{}{}
+		}
+	}
+	a.mu.Unlock()
+
+	qr.ReconcileDeviceSubscriptions(desired, keepKeys)
 }
 
 func (a *App) runAutoRefreshSafe(ctx context.Context) {
@@ -192,13 +296,92 @@ func (a *App) clearUALBackoff(accountID int64) {
 	a.mu.Unlock()
 }
 
+func (a *App) markRejectedAccountDevice(accountID int64, guid string) {
+	guid = strings.ToLower(strings.TrimSpace(strings.ReplaceAll(guid, "-", "")))
+	if accountID <= 0 || guid == "" {
+		return
+	}
+	a.mu.Lock()
+	a.rejectedAccountDevices[accountID] = guid
+	a.mu.Unlock()
+}
+
+func (a *App) clearRejectedAccountDevice(accountID int64) {
+	if accountID <= 0 {
+		return
+	}
+	a.mu.Lock()
+	delete(a.rejectedAccountDevices, accountID)
+	a.mu.Unlock()
+}
+
+func (a *App) isRejectedAccountDevice(accountID int64, guid string) bool {
+	guid = strings.ToLower(strings.TrimSpace(strings.ReplaceAll(guid, "-", "")))
+	if accountID <= 0 || guid == "" {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	rejected, ok := a.rejectedAccountDevices[accountID]
+	return ok && strings.EqualFold(rejected, guid)
+}
+
+// reusableDeviceIdentity enforces the v0.3.27 (#214) tightened device reuse policy:
+// never reuse a bound device identity when the account is expired, switching channel,
+// previously rejected with callback HTTP 403, or bound to a legacy/non-PC qimei36.
+func (a *App) reusableDeviceIdentity(acc *store.WechatAccount, targetProduct string) (string, string) {
+	if acc == nil {
+		return "", ""
+	}
+	if acc.Status != nil && *acc.Status == "expired" {
+		return "", ""
+	}
+	if !strings.EqualFold(acc.ScanChannel(), targetProduct) {
+		return "", ""
+	}
+	guid, qimei := accountDeviceIdentity(acc)
+	guid = strings.TrimSpace(guid)
+	qimei = strings.TrimSpace(qimei)
+	if guid == "" || a.isRejectedAccountDevice(acc.ID, guid) {
+		return "", ""
+	}
+	if targetProduct == "appstore" {
+		if real := qr.RealAppstoreQimei36(); real != "" {
+			return guid, real
+		}
+		if qimei == "" || qr.IsLegacySharedAppstoreQimei36(qimei) || !qr.IsPCAppstoreQimei36(qimei) {
+			return "", ""
+		}
+	}
+	return guid, qimei
+}
+
+func (a *App) stopAccountSubscription(acc *store.WechatAccount) {
+	if acc == nil {
+		return
+	}
+	guid, _ := accountDeviceIdentity(acc)
+	if strings.TrimSpace(guid) != "" {
+		qr.StopDeviceSubscription(acc.ScanChannel(), guid)
+	}
+}
+
+func (a *App) setAccountExpired(ctx context.Context, acc *store.WechatAccount) {
+	if acc == nil {
+		return
+	}
+	_ = a.db.SetAccountStatus(ctx, acc.ID, "expired")
+	a.stopAccountSubscription(acc)
+}
+
 func (a *App) autoRefreshAll(ctx context.Context) {
 	accounts, err := a.db.ListAccounts(ctx)
 	if err != nil {
 		log.Printf("[autoRefresh] ListAccounts error: %v", err)
 		return
 	}
-	now := time.Now().Unix()
+	nowTime := time.Now()
+	now := nowTime.Unix()
 	aheadSec := int64(a.cfg.KeepAliveAhead.Seconds())
 	if aheadSec <= 0 {
 		aheadSec = 5 * 60
@@ -207,10 +390,38 @@ func (a *App) autoRefreshAll(ctx context.Context) {
 		if acc.Status != nil && *acc.Status == "expired" {
 			continue
 		}
-		if acc.Credentials != nil && !a.isUALBackedOff(acc.ID) {
-			creds := protocol.CredentialsFromMap(acc.Credentials)
+		status := ""
+		if acc.Status != nil {
+			status = *acc.Status
+		}
+		var creds protocol.LoginBufferCredentials
+		hasCreds := acc.Credentials != nil
+		if hasCreds {
+			creds = protocol.CredentialsFromMap(acc.Credentials)
+		}
+		if hasCreds && status != "session_only" && !a.isUALBackedOff(acc.ID) {
 			if creds.ShouldBackgroundRenew(now, aheadSec) {
 				a.refreshOneAccount(ctx, acc)
+				if updated, getErr := a.db.GetAccount(ctx, acc.ID); getErr == nil && updated != nil {
+					acc = updated
+					if acc.Status != nil {
+						status = *acc.Status
+					}
+					if acc.Credentials != nil {
+						creds = protocol.CredentialsFromMap(acc.Credentials)
+					}
+				}
+			}
+		}
+		// Proactively rotate independent native AutoAuth (cmd 3198) for session_only
+		// or non-OAuth-renewable accounts every 18h (or when PSK has <24h left).
+		if status == "session_only" || !hasCreds || !creds.CanRefresh() {
+			if a.pool.NativeSessionNeedsRenewal(ctx, acc.ID, a.cfg.TCPProxy, nowTime, 18*time.Hour, 24*time.Hour) {
+				rotCtx, rotCancel := context.WithTimeout(ctx, 30*time.Second)
+				if rotErr := a.pool.TryNativeAutoAuth(rotCtx, acc.ID, a.cfg.TCPProxy); rotErr != nil {
+					log.Printf("[autoRefresh] account %d (%s) proactive AutoAuth skipped: %v", acc.ID, acc.OpenID, rotErr)
+				}
+				rotCancel()
 			}
 		}
 		keepCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
@@ -242,7 +453,20 @@ func (a *App) refreshOneAccount(ctx context.Context, acc *store.WechatAccount) {
 	}
 	if protocol.IsHardCredentialRevoked(err) {
 		a.setUALBackoff(acc.ID, 6*time.Hour)
-		log.Printf("[autoRefresh] account %d (%s) OAuth revoked upstream (preserving WMPF session): %v", acc.ID, acc.OpenID, err)
+		if a.pool.HasNativeRecovery(ctx, acc.ID, a.cfg.TCPProxy) {
+			_ = a.db.SetAccountStatus(context.WithoutCancel(ctx), acc.ID, "session_only")
+			log.Printf("[autoRefresh] account %d (%s) OAuth revoked upstream; downgraded to session_only (native AutoAuth ready): %v", acc.ID, acc.OpenID, err)
+			return
+		}
+		checkCtx, checkCancel := context.WithTimeout(ctx, 20*time.Second)
+		keepErr := a.pool.KeepSessionFresh(checkCtx, "", acc.ID, a.cfg.TCPProxy, 5*time.Minute)
+		checkCancel()
+		if keepErr == nil {
+			_ = a.db.SetAccountStatus(context.WithoutCancel(ctx), acc.ID, "session_only")
+			log.Printf("[autoRefresh] account %d (%s) OAuth revoked upstream; downgraded to session_only (WMPF session alive): %v", acc.ID, acc.OpenID, err)
+			return
+		}
+		log.Printf("[autoRefresh] account %d (%s) OAuth revoked upstream (preserving WMPF session until demand fails): %v", acc.ID, acc.OpenID, err)
 		return
 	}
 	a.setUALBackoff(acc.ID, 30*time.Minute)
@@ -250,6 +474,7 @@ func (a *App) refreshOneAccount(ctx context.Context, acc *store.WechatAccount) {
 }
 
 func (a *App) Close() error {
+	qr.StopAllDeviceSubscriptions()
 	if a.db != nil {
 		return a.db.Close()
 	}
@@ -260,6 +485,42 @@ func (a *App) DB() *store.DB { return a.db }
 
 func (a *App) SetTelegramBot(bot *tgbot.Bot) { a.tgBot = bot }
 
+func (a *App) corsMiddleware() gin.HandlerFunc {
+	raw := strings.TrimSpace(a.cfg.CORSAllowOrigins)
+	if raw == "" {
+		return nil
+	}
+	wildcard := false
+	allowed := map[string]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "*" {
+			wildcard = true
+		} else if part != "" {
+			allowed[part] = true
+		}
+	}
+	return func(c *gin.Context) {
+		origin := strings.TrimSpace(c.GetHeader("Origin"))
+		if origin != "" {
+			c.Writer.Header().Add("Vary", "Origin")
+			if wildcard {
+				c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
+			} else if allowed[origin] {
+				c.Writer.Header().Set("Access-Control-Allow-Origin", origin)
+				c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
+			}
+			c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			c.Writer.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-YYB-API-Token")
+		}
+		if c.Request.Method == http.MethodOptions {
+			c.AbortWithStatus(http.StatusNoContent)
+			return
+		}
+		c.Next()
+	}
+}
+
 func (a *App) Handler() http.Handler {
 	if os.Getenv(gin.EnvGinMode) == "" {
 		gin.SetMode(gin.ReleaseMode)
@@ -267,6 +528,9 @@ func (a *App) Handler() http.Handler {
 
 	router := gin.New()
 	router.Use(gin.Logger(), gin.Recovery())
+	if cors := a.corsMiddleware(); cors != nil {
+		router.Use(cors)
+	}
 
 	router.Any("/", gin.WrapF(a.handleIndex))
 	router.Any("/scan", gin.WrapF(a.handleScan))
@@ -316,7 +580,9 @@ func (a *App) Handler() http.Handler {
 	protected.Any("/accounts/refresh", gin.WrapF(a.handleAccountRefresh))
 	protected.Any("/accounts/resync", gin.WrapF(a.handleAccountResync))
 	protected.Any("/wxapp/getCode", gin.WrapF(a.handleGetCode))
+	protected.Any("/wx/code", gin.WrapF(a.handleGetCode))
 	protected.Any("/wxapp/getH5Code", gin.WrapF(a.handleGetH5Code))
+	protected.Any("/wxapp/OAuthAuthorize", gin.WrapF(a.handleGetH5Code))
 	protected.Any("/wx/h5code", gin.WrapF(a.handleGetH5Code))
 	protected.Any("/wxapp/getPhoneNumber", gin.WrapF(a.handleGetPhoneNumber))
 	protected.Any("/wxapp/operateWxData", gin.WrapF(a.handleOperateWXData))
@@ -387,7 +653,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		serveFileOrText(w, r, filepath.Join(a.resources.Templates, "login.html"), fallbackLoginHTML)
 	case http.MethodPost:
-		r.ParseForm()
+		_ = r.ParseForm()
 		user := strings.TrimSpace(r.FormValue("username"))
 		pass := r.FormValue("password")
 		if user == "" || pass == "" {
@@ -466,12 +732,7 @@ func (a *App) handleMy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	src := filepath.Join(a.resources.Templates, "user.html")
-	if _, err := os.Stat(src); err != nil {
-		serveFileOrText(w, r, src, fallbackMyHTML)
-		return
-	}
-	http.ServeFile(w, r, src)
+	serveFileOrText(w, r, filepath.Join(a.resources.Templates, "user.html"), fallbackMyHTML)
 }
 
 func (a *App) handleDocs(w http.ResponseWriter, r *http.Request) {
@@ -521,21 +782,18 @@ func (a *App) handleQRRoot(w http.ResponseWriter, r *http.Request) {
 		Account string `json:"account"`
 	}
 	_ = decodeOptionalJSON(r, &reqBody)
-	product := strings.TrimSpace(r.URL.Query().Get("product"))
-	if product == "" {
-		product = strings.TrimSpace(r.URL.Query().Get("channel"))
-	}
-	if product == "" {
-		product = strings.TrimSpace(reqBody.Product)
-	}
-	if product == "" {
-		product = strings.TrimSpace(reqBody.Channel)
-	}
+	product := firstNonEmpty(
+		r.URL.Query().Get("product"),
+		r.URL.Query().Get("channel"),
+		reqBody.Product,
+		reqBody.Channel,
+	)
 	resolvedProduct, err := qr.NormalizeProduct(product)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	var targetAcc *store.WechatAccount
 	boundGUID, boundQimei := "", ""
 	if accountRef := strings.TrimSpace(firstNonEmpty(r.URL.Query().Get("ref"), r.URL.Query().Get("account"), reqBody.Ref, reqBody.Account)); accountRef != "" {
 		acc, accErr := a.db.ResolveAccount(r.Context(), accountRef)
@@ -543,10 +801,10 @@ func (a *App) handleQRRoot(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "account not found: "+accountRef)
 			return
 		}
-		boundGUID, boundQimei = accountDeviceIdentity(acc)
+		targetAcc = acc
+		boundGUID, boundQimei = a.reusableDeviceIdentity(acc, resolvedProduct)
 	}
 	a.pruneQR()
-	// 设备签发与登记耗时较长，不能随前端切页取消请求而中断，否则会出现间歇性 502。
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), a.cfg.RequestTimeout+35*time.Second)
 	defer cancel()
 	img, err := a.qr.GetQRCodeImageForProductWithDevice(ctx, resolvedProduct, boundGUID, boundQimei)
@@ -557,12 +815,15 @@ func (a *App) handleQRRoot(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	a.qrSessions[img.Session.ID] = img.Session
-	// 同 guid 只保留一条 subscribe 连接，旧会话直接顶替关闭。
+	if targetAcc != nil {
+		a.qrSessionTargetAccount[img.Session.ID] = targetAcc.ID
+	}
 	var superseded []*qr.Session
-	if img.Session.Product == "appstore" && img.Session.ClientGUID != "" {
+	if (img.Session.Product == "appstore" || img.Session.Product == "gameassist") && img.Session.ClientGUID != "" {
 		for sid, sess := range a.qrSessions {
-			if sid != img.Session.ID && sess.Product == "appstore" && sess.ClientGUID == img.Session.ClientGUID {
+			if sid != img.Session.ID && sess.Product == img.Session.Product && sess.ClientGUID == img.Session.ClientGUID {
 				delete(a.qrSessions, sid)
+				delete(a.qrSessionTargetAccount, sid)
 				superseded = append(superseded, sess)
 			}
 		}
@@ -594,6 +855,33 @@ func (a *App) handleQRRoot(w http.ResponseWriter, r *http.Request) {
 		out["image_base64"] = nil
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (a *App) handleCallbackFailure(sessionID string, sess *qr.Session, err error) {
+	if sess == nil || err == nil {
+		return
+	}
+	status := 0
+	var appErr *qr.AppstoreCallbackError
+	var gaErr *gameassist.CallbackError
+	if errors.As(err, &appErr) {
+		status = appErr.Status
+	} else if errors.As(err, &gaErr) {
+		status = gaErr.Status
+	} else {
+		return
+	}
+	a.mu.Lock()
+	targetAccountID := a.qrSessionTargetAccount[sessionID]
+	a.mu.Unlock()
+	if status == http.StatusForbidden {
+		if targetAccountID > 0 {
+			a.markRejectedAccountDevice(targetAccountID, sess.ClientGUID)
+		}
+	}
+	if sess.ClientGUID != "" {
+		qr.StopDeviceSubscription(sess.Product, sess.ClientGUID)
+	}
 }
 
 func (a *App) handleQR(w http.ResponseWriter, r *http.Request) {
@@ -628,6 +916,7 @@ func (a *App) handleQR(w http.ResponseWriter, r *http.Request) {
 		}
 		result, err := a.qr.PollQRCode(r.Context(), sess)
 		if err != nil {
+			a.handleCallbackFailure(sessionID, sess, err)
 			if writeCallbackError(w, err) {
 				return
 			}
@@ -663,6 +952,7 @@ func (a *App) handleQR(w http.ResponseWriter, r *http.Request) {
 		}
 		result, err := a.getLoginBufferWithRetry(r.Context(), sess)
 		if err != nil {
+			a.handleCallbackFailure(sessionID, sess, err)
 			if !writeCallbackError(w, err) {
 				writeError(w, http.StatusConflict, "buffer not ready: "+err.Error())
 			}
@@ -680,6 +970,8 @@ func (a *App) handleQR(w http.ResponseWriter, r *http.Request) {
 		sess.SetConfirmedAccountID(acc.ID)
 		sess.Close()
 		_ = os.Remove(a.resources.qrPath(sessionID))
+		go a.runReconcileSafe(context.Background())
+
 		userToken, err := a.db.CreateUserSession(r.Context(), acc.ID, 7*24*time.Hour)
 		if err == nil && userToken != "" {
 			http.SetCookie(w, sessionCookie(r, "yyb_user", userToken, time.Now().Add(7*24*time.Hour)))
@@ -717,6 +1009,8 @@ func (a *App) handleAccountsRoot(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		a.clearRejectedAccountDevice(acc.ID)
+		a.stopAccountSubscription(acc)
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": acc.ID, "openid": acc.OpenID})
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -801,19 +1095,14 @@ var builtinNonMiniProgramAppIDs = map[string]string{
 }
 
 func (a *App) handleGetCode(w http.ResponseWriter, r *http.Request) {
-	if !acceptWXAppRoute(w, r, "/wxapp/getCode") {
+	if !acceptWXAppRoute(w, r, "/wxapp/getCode", "/wx/code") {
 		return
 	}
-	a.callWXApp(w, r, false, a.invokeGetCode)
+	a.callWXApp(w, r, false, true, a.invokeGetCode)
 }
 
 func (a *App) handleGetH5Code(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/wx/h5code" && r.URL.Path != "/wxapp/getH5Code" {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	if !acceptWXAppRoute(w, r, "/wx/h5code", "/wxapp/getH5Code", "/wxapp/OAuthAuthorize") {
 		return
 	}
 	var body struct {
@@ -883,18 +1172,25 @@ func (a *App) handleGetPhoneNumber(w http.ResponseWriter, r *http.Request) {
 	if !acceptWXAppRoute(w, r, "/wxapp/getPhoneNumber") {
 		return
 	}
-	a.callWXApp(w, r, false, a.invokeGetPhoneNumber)
+	a.callWXApp(w, r, false, false, a.invokeGetPhoneNumber)
 }
 
 func (a *App) handleOperateWXData(w http.ResponseWriter, r *http.Request) {
 	if !acceptWXAppRoute(w, r, "/wxapp/operateWxData") {
 		return
 	}
-	a.callWXApp(w, r, true, a.invokeOperateWXData)
+	a.callWXApp(w, r, true, false, a.invokeOperateWXData)
 }
 
-func acceptWXAppRoute(w http.ResponseWriter, r *http.Request, path string) bool {
-	if r.URL.Path != path {
+func acceptWXAppRoute(w http.ResponseWriter, r *http.Request, paths ...string) bool {
+	matched := false
+	for _, p := range paths {
+		if r.URL.Path == p {
+			matched = true
+			break
+		}
+	}
+	if !matched {
 		writeError(w, http.StatusNotFound, "not found")
 		return false
 	}
@@ -917,7 +1213,7 @@ type wxappRequest struct {
 
 type wxappCall func(ctx context.Context, acc *store.WechatAccount, appID string, payload map[string]any) (map[string]any, error)
 
-func (a *App) callWXApp(w http.ResponseWriter, r *http.Request, requirePayload bool, call wxappCall) {
+func (a *App) callWXApp(w http.ResponseWriter, r *http.Request, requirePayload, enforceCodeBurst bool, call wxappCall) {
 	var body wxappRequest
 	if err := decodeOptionalJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
@@ -939,15 +1235,27 @@ func (a *App) callWXApp(w http.ResponseWriter, r *http.Request, requirePayload b
 	if !ok {
 		return
 	}
+	if enforceCodeBurst && a.codeBurst != nil {
+		if allowed, retryAfter := a.codeBurst.allow(acc.ID, body.AppID); !allowed {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+			writeError(w, http.StatusTooManyRequests, formatBurstLimitMessage(a.codeBurst.limit, a.codeBurst.window, retryAfter))
+			return
+		}
+	}
 	result, err := a.invokeWXApp(r.Context(), acc, body.AppID, body.Payload, call)
 	if err != nil {
 		log.Printf("[wxapp] account %d (%s) app=%s failed: %v", acc.ID, acc.OpenID, body.AppID, err)
 		var expired accountExpiredError
+		var loginRej *protocol.LoginCodeRejectedError
 		switch {
 		case errors.As(err, &expired):
 			writeError(w, http.StatusConflict, expired.clientMessage())
 		case strings.Contains(err.Error(), "non-miniprogram AppID"):
 			writeError(w, http.StatusForbidden, err.Error())
+		case errors.As(err, &loginRej) && loginRej.Code == -12030:
+			writeError(w, http.StatusForbidden, "target app_id is not a miniprogram (code=-12030); use /wx/h5code instead")
+		case errors.As(err, &loginRej):
+			writeError(w, http.StatusBadGateway, err.Error())
 		default:
 			writeError(w, http.StatusFailedDependency, "call failed: "+err.Error())
 		}
@@ -1086,7 +1394,8 @@ func shouldRetryConfirmBuffer(err error) bool {
 		return false
 	}
 	var cbErr *qr.AppstoreCallbackError
-	if errors.As(err, &cbErr) {
+	var gaErr *gameassist.CallbackError
+	if errors.As(err, &cbErr) || errors.As(err, &gaErr) {
 		return false
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -1098,6 +1407,9 @@ func shouldRetryConfirmBuffer(err error) bool {
 
 func extractScanUnionID(creds protocol.LoginBufferCredentials, userInfo map[string]any) string {
 	if s := strings.TrimSpace(creds.PCMgr.UnionID); s != "" {
+		return s
+	}
+	if s := strings.TrimSpace(creds.QBBrowser.UnionID); s != "" {
 		return s
 	}
 	for _, k := range []string{"unionid", "union_id", "unionId"} {
@@ -1143,6 +1455,13 @@ func (a *App) storeFromScan(ctx context.Context, loginBuffer string, creds proto
 		}
 	}
 
+	oldChannel := ""
+	oldGUID := ""
+	if existingAcc != nil {
+		oldChannel = existingAcc.ScanChannel()
+		oldGUID, _ = accountDeviceIdentity(existingAcc)
+	}
+
 	targetOpenID := creds.OpenID
 	if existingAcc != nil && existingAcc.OpenID != "" {
 		targetOpenID = existingAcc.OpenID
@@ -1150,21 +1469,26 @@ func (a *App) storeFromScan(ctx context.Context, loginBuffer string, creds proto
 	nick := pickNickname(userInfo, creds.Nickname)
 	avatar := a.resolveAvatar(ctx, targetOpenID, userInfo)
 	status := "alive"
+	credsMap := creds.ToMapForScan()
 
 	var (
 		acc *store.WechatAccount
 		err error
 	)
 	if existingAcc != nil {
-		acc, err = a.db.UpdateAccountInPlace(ctx, existingAcc.ID, loginBuffer, stringPtrMaybe(nick), stringPtrMaybe(avatar), userInfo, creds.ToMap(), &status, uinPtr)
+		acc, err = a.db.UpdateAccountInPlace(ctx, existingAcc.ID, loginBuffer, stringPtrMaybe(nick), stringPtrMaybe(avatar), userInfo, credsMap, &status, uinPtr)
 	} else {
-		acc, err = a.db.UpsertAccount(ctx, targetOpenID, loginBuffer, stringPtrMaybe(nick), stringPtrMaybe(nick), stringPtrMaybe(avatar), userInfo, creds.ToMap(), &status)
+		acc, err = a.db.UpsertAccount(ctx, targetOpenID, loginBuffer, stringPtrMaybe(nick), stringPtrMaybe(nick), stringPtrMaybe(avatar), userInfo, credsMap, &status)
 	}
 	if err != nil {
 		return nil, err
 	}
 
 	a.clearUALBackoff(acc.ID)
+	a.clearRejectedAccountDevice(acc.ID)
+	if oldGUID != "" && (!strings.EqualFold(oldChannel, acc.ScanChannel()) || !strings.EqualFold(oldGUID, creds.DeviceGUID)) {
+		qr.StopDeviceSubscription(oldChannel, oldGUID)
+	}
 	_ = a.db.InvalidateAllSessions(ctx, acc.ID)
 	_ = a.db.SetJdRiskURL(ctx, acc.ID, "")
 	_ = a.db.MarkWxPusherNotified(ctx, acc.ID, "clear_rescan", 0)
@@ -1193,16 +1517,24 @@ func (a *App) storeFromScan(ctx context.Context, loginBuffer string, creds proto
 
 func (a *App) refreshLiveness(ctx context.Context, acc *store.WechatAccount) string {
 	if acc.LoginBuffer == "" {
-		_ = a.db.SetAccountStatus(ctx, acc.ID, "expired")
+		a.setAccountExpired(ctx, acc)
 		return "expired"
 	}
 	proxy := a.cfg.TCPProxy
 	err := a.pool.CheckLiveness(ctx, acc.LoginBuffer, acc.ID, proxy)
 	if err == nil {
-		_ = a.db.SetAccountStatus(ctx, acc.ID, "alive")
-		return "alive"
+		targetStatus := "alive"
+		if acc.Status != nil && *acc.Status == "session_only" {
+			targetStatus = "session_only"
+		}
+		_ = a.db.SetAccountStatus(ctx, acc.ID, targetStatus)
+		return targetStatus
 	}
 	if isLoginBufferExpiredErr(err) {
+		if autoErr := a.pool.TryNativeAutoAuth(ctx, acc.ID, proxy); autoErr == nil {
+			_ = a.db.SetAccountStatus(ctx, acc.ID, "session_only")
+			return "session_only"
+		}
 		if refreshed, reason := a.tryRefreshLoginBuffer(ctx, acc); refreshed {
 			_ = a.db.InvalidateAllSessions(ctx, acc.ID)
 			if retryErr := a.pool.CheckLiveness(ctx, acc.LoginBuffer, acc.ID, proxy); retryErr == nil {
@@ -1212,13 +1544,13 @@ func (a *App) refreshLiveness(ctx context.Context, acc *store.WechatAccount) str
 				log.Printf("[refreshLiveness] 账号 %d (%s) 刷新 login_buffer 后检测遇到临时错误: %v", acc.ID, acc.OpenID, retryErr)
 			} else {
 				log.Printf("[refreshLiveness] 账号 %d (%s) 刷新 login_buffer 后微信认证仍失效: %v", acc.ID, acc.OpenID, retryErr)
-				_ = a.db.SetAccountStatus(ctx, acc.ID, "expired")
+				a.setAccountExpired(ctx, acc)
 				a.notifyAccountRescanAsync(acc)
 				return "expired"
 			}
 		} else {
 			log.Printf("[refreshLiveness] 账号 %d (%s) 微信认证已失效: %v (%s)", acc.ID, acc.OpenID, err, reason)
-			_ = a.db.SetAccountStatus(ctx, acc.ID, "expired")
+			a.setAccountExpired(ctx, acc)
 			a.notifyAccountRescanAsync(acc)
 			return "expired"
 		}
@@ -1265,11 +1597,15 @@ func isLoginBufferExpiredErr(err error) bool {
 	if err == nil {
 		return false
 	}
+	var manualRej *protocol.ManualAuthRejectedError
+	if errors.As(err, &manualRej) {
+		return true
+	}
 	errStr := strings.ToLower(err.Error())
 	return strings.Contains(errStr, "manualauth failed") ||
 		strings.Contains(errStr, "manualauthresponse missing") ||
 		strings.Contains(errStr, "manualauthresponse rejected") ||
-		strings.Contains(errStr, "manualauthresponse session fields incomplete") ||
+		strings.Contains(errStr, "manualauthresponse ") ||
 		strings.Contains(errStr, "login_buffer is empty") ||
 		strings.Contains(errStr, "login_buffer expired")
 }
@@ -1278,23 +1614,20 @@ func isNonRetryableBizErr(err error) bool {
 	if err == nil {
 		return false
 	}
+	if protocol.IsBusinessResponseRejection(err) ||
+		errors.Is(err, protocol.ErrLoginCodeUnavailable) ||
+		errors.Is(err, protocol.ErrLoginCodeMalformed) {
+		return true
+	}
 	msg := err.Error()
-	if strings.Contains(msg, "wx.login returned empty code") ||
+	return strings.Contains(msg, "wx.login returned empty code") ||
 		strings.Contains(msg, "non-miniprogram AppID") ||
 		strings.Contains(msg, "appid must be") ||
 		strings.Contains(msg, "redirect_uri") ||
 		strings.Contains(msg, "scope must be") ||
 		strings.Contains(msg, "state is invalid") ||
 		strings.Contains(msg, "h5 oauth:") ||
-		strings.Contains(msg, "h5 a8key:") {
-		return true
-	}
-	var h5Rej *protocol.ErrH5OAuthBusinessRejected
-	var a8Rej *protocol.ErrH5A8KeyBusinessRejected
-	if errors.As(err, &h5Rej) || errors.As(err, &a8Rej) {
-		return true
-	}
-	return false
+		strings.Contains(msg, "h5 a8key:")
 }
 
 func shouldRebuildSession(err error) bool {
@@ -1304,13 +1637,16 @@ func shouldRebuildSession(err error) bool {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return false
 	}
+	if protocol.IsBusinessResponseRejection(err) {
+		return false
+	}
 	var slRej *protocol.ShortlinkRejectedError
 	if errors.As(err, &slRej) {
 		return true
 	}
-	var h5Rej *protocol.ErrH5OAuthBusinessRejected
-	if errors.As(err, &h5Rej) {
-		return !isNonRetryableBizErr(err)
+	var slResp *protocol.ShortlinkResponseError
+	if errors.As(err, &slResp) {
+		return slResp.Stage != "mmtls_records"
 	}
 	msg := strings.ToLower(err.Error())
 	if strings.Contains(msg, "i/o timeout") ||
@@ -1323,7 +1659,6 @@ func shouldRebuildSession(err error) bool {
 	}
 	return strings.Contains(msg, "appdata decrypt/parse failed") ||
 		strings.Contains(msg, "response decrypt failed") ||
-		strings.Contains(msg, "missing serverhello/appdata") ||
 		strings.Contains(msg, "empty shortlink response") ||
 		strings.Contains(msg, "did not contain application data")
 }
@@ -1404,7 +1739,7 @@ func (a *App) retryWithFreshLoginBuffer(ctx context.Context, acc *store.WechatAc
 	}
 	detail := strings.Join(parts, "; ")
 	log.Printf("[invokeWXApp] 账号 %d (%s) 微信凭据已失效: %s", acc.ID, acc.OpenID, detail)
-	_ = a.db.SetAccountStatus(ctx, acc.ID, "expired")
+	a.setAccountExpired(ctx, acc)
 	a.notifyAccountRescanAsync(acc)
 	return nil, accountExpiredError{openid: acc.OpenID, detail: detail}
 }
@@ -1416,7 +1751,7 @@ func (a *App) invokeWXApp(ctx context.Context, acc *store.WechatAccount, appID s
 
 	result, err := call(ctx, acc, appID, payload)
 	if err == nil {
-		if acc.Status == nil || *acc.Status != "alive" {
+		if acc.Status == nil || (*acc.Status != "alive" && *acc.Status != "session_only") {
 			_ = a.db.SetAccountStatus(ctx, acc.ID, "alive")
 		}
 		return result, nil
@@ -1430,20 +1765,27 @@ func (a *App) invokeWXApp(ctx context.Context, acc *store.WechatAccount, appID s
 	if protocol.IsH5AuthorizationAttempt(err) {
 		return nil, err
 	}
+	// Fresh-session guard (v0.3.11 #167): hold off from destroying a freshly
+	// verified (<2m) session on a single transient ShortLink application -14.
+	if protocol.IsApplicationRequestRejection(err) && a.pool.ShouldHoldFreshSessionOnAppReject(acc.ID, proxy) {
+		log.Printf("[invokeWXApp] 账号 %d (%s) 刚验证成功的会话出现单次 -14，保留会话不触发破坏性重建", acc.ID, acc.OpenID)
+		return nil, err
+	}
 	if ctx.Err() != nil {
 		return nil, err
 	}
 
 	firstDiag := err.Error()
 
-	var h5Rej *protocol.ErrH5OAuthBusinessRejected
 	var slRej *protocol.ShortlinkRejectedError
-	if !errors.As(err, &h5Rej) && !errors.As(err, &slRej) {
+	if !protocol.IsBusinessResponseRejection(err) && !errors.As(err, &slRej) {
 		if pskErr := a.pool.RefreshSessionPSK(ctx, acc.ID, proxy); pskErr == nil {
 			log.Printf("[invokeWXApp] 账号 %d (%s) 调用失败(%v)，已匿名续期 MMTLS PSK 并重试", acc.ID, acc.OpenID, err)
 			result, err = call(ctx, acc, appID, payload)
 			if err == nil {
-				_ = a.db.SetAccountStatus(ctx, acc.ID, "alive")
+				if acc.Status == nil || *acc.Status != "session_only" {
+					_ = a.db.SetAccountStatus(ctx, acc.ID, "alive")
+				}
 				return result, nil
 			}
 			if isNonRetryableBizErr(err) || protocol.IsH5AuthorizationAttempt(err) {
@@ -1464,7 +1806,9 @@ func (a *App) invokeWXApp(ctx context.Context, acc *store.WechatAccount, appID s
 		log.Printf("[invokeWXApp] 账号 %d (%s) 原生 AutoAuth(3198) 密钥轮换成功，重试业务调用", acc.ID, acc.OpenID)
 		result, err = call(ctx, acc, appID, payload)
 		if err == nil {
-			_ = a.db.SetAccountStatus(ctx, acc.ID, "alive")
+			if acc.Status == nil || *acc.Status != "session_only" {
+				_ = a.db.SetAccountStatus(ctx, acc.ID, "alive")
+			}
 			return result, nil
 		}
 		if isNonRetryableBizErr(err) || protocol.IsH5AuthorizationAttempt(err) {
@@ -1565,8 +1909,10 @@ func refreshOut(acc *store.WechatAccount, status string) map[string]any {
 }
 
 func pickNickname(userInfo map[string]any, fallback string) string {
-	if s := stringFromAny(userInfo["nick_name"]); s != "" {
-		return s
+	for _, k := range []string{"nick_name", "nickname", "nickName"} {
+		if s := stringFromAny(userInfo[k]); s != "" {
+			return s
+		}
 	}
 	return fallback
 }
@@ -1636,6 +1982,7 @@ func (a *App) dropQRSession(id string) {
 	a.mu.Lock()
 	sess := a.qrSessions[id]
 	delete(a.qrSessions, id)
+	delete(a.qrSessionTargetAccount, id)
 	a.mu.Unlock()
 	if sess != nil && sess.TryLockConfirm() {
 		sess.Close()
@@ -1651,6 +1998,7 @@ func (a *App) pruneQR() {
 		if sess.Age() > a.cfg.QRSessionTTL {
 			drop = append(drop, sess)
 			delete(a.qrSessions, sid)
+			delete(a.qrSessionTargetAccount, sid)
 		}
 	}
 	a.mu.Unlock()
@@ -1701,20 +2049,34 @@ func writeRawJSON(w http.ResponseWriter, status int, v any) {
 
 func writeCallbackError(w http.ResponseWriter, err error) bool {
 	var callback *qr.AppstoreCallbackError
-	if !errors.As(err, &callback) {
-		return false
+	if errors.As(err, &callback) {
+		writeRawJSON(w, http.StatusUnprocessableEntity, apiEnvelope{
+			Code: http.StatusUnprocessableEntity,
+			Msg:  callback.Error(),
+			Data: map[string]any{
+				"stage":                "appstore_oauth_callback",
+				"retryable":            false,
+				"upstream_http_status": callback.Status,
+				"redirected":           callback.Redirected,
+			},
+		})
+		return true
 	}
-	writeRawJSON(w, http.StatusUnprocessableEntity, apiEnvelope{
-		Code: http.StatusUnprocessableEntity,
-		Msg:  callback.Error(),
-		Data: map[string]any{
-			"stage":                "appstore_oauth_callback",
-			"retryable":            false,
-			"upstream_http_status": callback.Status,
-			"redirected":           callback.Redirected,
-		},
-	})
-	return true
+	var gaCallback *gameassist.CallbackError
+	if errors.As(err, &gaCallback) {
+		writeRawJSON(w, http.StatusUnprocessableEntity, apiEnvelope{
+			Code: http.StatusUnprocessableEntity,
+			Msg:  gaCallback.Error(),
+			Data: map[string]any{
+				"stage":                "gameassist_oauth_callback",
+				"retryable":            false,
+				"upstream_http_status": gaCallback.Status,
+				"upstream_code":        gaCallback.Code,
+			},
+		})
+		return true
+	}
+	return false
 }
 
 func writeError(w http.ResponseWriter, status int, detail string) {
@@ -1726,6 +2088,7 @@ func writeError(w http.ResponseWriter, status int, detail string) {
 }
 
 func serveFileOrText(w http.ResponseWriter, r *http.Request, path, fallback string) {
+	w.Header().Set("Cache-Control", "no-store")
 	if _, err := os.Stat(path); err == nil {
 		http.ServeFile(w, r, path)
 		return
@@ -1764,7 +2127,6 @@ func safeName(s string) string {
 	}
 	return b.String()
 }
-
 
 func (a *App) handleAdminAccounts(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -1817,6 +2179,8 @@ func (a *App) handleAdminDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	a.clearRejectedAccountDevice(acc.ID)
+	a.stopAccountSubscription(acc)
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": acc.ID, "openid": acc.OpenID})
 }
 
