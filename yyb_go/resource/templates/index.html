@@ -633,6 +633,8 @@
         const st = a.status || 'unknown';
         const stBadge = st === 'alive'
           ? '<span class="badge badge-alive"><span class="badge-dot"></span>授权正常</span>'
+          : st === 'session_only'
+          ? '<span class="badge badge-alive"><span class="badge-dot"></span>仅会话可用</span>'
           : st === 'expired'
           ? '<span class="badge badge-expired"><span class="badge-dot"></span>需重扫</span>'
           : `<span class="badge badge-muted">${escapeHTML(st)}</span>`;
@@ -646,7 +648,8 @@
           ? `<span class="badge badge-blue">🔔 已绑定</span><div class="mono" style="font-size:11px;margin-top:3px;color:var(--muted)">${escapeHTML(a.wxpusher_uid || '')}</div>`
           : `<span class="badge badge-muted">未绑定</span>`;
 
-        const chLabel = (a.scan_channel === 'pcmgr') ? '🛡️ 电脑管家' : '📱 应用宝';
+        const chMap = { pcmgr: '🛡️ 电脑管家', appstore: '📱 应用宝', gameassist: '🎮 手游助手', qbbrowser: '🌐 QQ浏览器' };
+        const chLabel = chMap[a.scan_channel] || '📱 应用宝';
         const timeVal = formatTime(a.last_checked_at || a.updated_at || a.created_at);
 
         return `<tr>
