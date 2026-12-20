@@ -46,7 +46,13 @@ async function newQR(){
  abortCtrl=new AbortController();
  document.getElementById('qr').textContent='请稍候';
  document.getElementById('s').textContent='正在生成二维码…';
- const r=await api('/qr',{method:'POST'});
+ const qp=new URLSearchParams(location.search);
+ let qrUrl='/qr';
+ const qs=new URLSearchParams();
+ if(qp.get('channel')||qp.get('product'))qs.set('product',qp.get('channel')||qp.get('product'));
+ if(qp.get('ref'))qs.set('ref',qp.get('ref'));
+ if(qs.toString())qrUrl+='?'+qs.toString();
+ const r=await api(qrUrl,{method:'POST'});
  if(g!==seq)return;
  sid=r.session_id;
  document.getElementById('qr').innerHTML='<img alt="二维码" style="width:212px;height:212px" src="'+r.image_url+'">';
