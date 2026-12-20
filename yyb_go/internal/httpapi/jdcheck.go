@@ -18,13 +18,16 @@ import (
 
 // JDCheckResult is the result returned to the frontend after a JD verification attempt.
 type JDCheckResult struct {
-	Status       string `json:"status"`             // "ok", "risk", "error"
-	Message      string `json:"message,omitempty"`  // human-readable message
-	RiskURL      string `json:"risk_url,omitempty"` // JD risk verification URL
-	RiskExpireAt int64  `json:"risk_expire_at,omitempty"`
-	PTKey        string `json:"pt_key,omitempty"`
-	Pin          string `json:"pt_pin,omitempty"`
-	JdCookie     string `json:"jd_cookie,omitempty"`
+	Status        string  `json:"status"`             // "ok", "risk", "error"
+	Message       string  `json:"message,omitempty"`  // human-readable message
+	RiskURL       string  `json:"risk_url,omitempty"` // JD risk verification URL
+	RiskExpireAt  int64   `json:"risk_expire_at,omitempty"`
+	PTKey         string  `json:"pt_key,omitempty"`
+	Pin           string  `json:"pt_pin,omitempty"`
+	JdCookie      string  `json:"jd_cookie,omitempty"`
+	Channel       string  `json:"channel,omitempty"`
+	Cached        bool    `json:"cached,omitempty"`
+	PTKeyTTLHours float64 `json:"pt_key_ttl_hours,omitempty"`
 }
 
 // riskURLTTL is the frontend expiry time for a JD risk verification link.
@@ -38,21 +41,25 @@ type autopostRequest struct {
 	YYBServer string `json:"yyb_server"`
 	Ref       string `json:"ref"`
 	AppID     string `json:"app_id,omitempty"`
+	Force     bool   `json:"force,omitempty"`
 }
 
 // autopostResponse is the JSON response from the autopost service.
 type autopostResponse struct {
-	Status   string `json:"status"`
-	JdCookie string `json:"jd_cookie,omitempty"`
-	RiskURL  string `json:"risk_url,omitempty"`
-	Message  string `json:"message,omitempty"`
-	PtPin    string `json:"pt_pin,omitempty"`
+	Status        string  `json:"status"`
+	JdCookie      string  `json:"jd_cookie,omitempty"`
+	RiskURL       string  `json:"risk_url,omitempty"`
+	Message       string  `json:"message,omitempty"`
+	PtPin         string  `json:"pt_pin,omitempty"`
+	Channel       string  `json:"channel,omitempty"`
+	Cached        bool    `json:"cached,omitempty"`
+	PTKeyTTLHours float64 `json:"pt_key_ttl_hours,omitempty"`
 }
 
 // callAutopost sends a JD verification request to the autopost service and
 // returns the result. The autopost service runs JDCode.py's logic from a
 // different IP to avoid JD's IP-based risk control.
-func (a *App) callAutopost(ctx context.Context, acc *store.WechatAccount) (JDCheckResult, error) {
+func (a *App) callAutopost(ctx context.Context, acc *store.WechatAccount, force bool) (JDCheckResult, error) {
 	if a.cfg.AutopostURL == "" {
 		return JDCheckResult{
 			Status:  "error",
@@ -79,6 +86,7 @@ func (a *App) callAutopost(ctx context.Context, acc *store.WechatAccount) (JDChe
 	reqBody := autopostRequest{
 		YYBServer: yybServer,
 		Ref:       ref,
+		Force:     force,
 	}
 
 	bodyBytes, _ := json.Marshal(reqBody)
@@ -139,10 +147,13 @@ func (a *App) callAutopost(ctx context.Context, acc *store.WechatAccount) (JDChe
 	}
 
 	result := JDCheckResult{
-		Status:   apResp.Status,
-		JdCookie: apResp.JdCookie,
-		RiskURL:  apResp.RiskURL,
-		Pin:      apResp.PtPin,
+		Status:        apResp.Status,
+		JdCookie:      apResp.JdCookie,
+		RiskURL:       apResp.RiskURL,
+		Pin:           apResp.PtPin,
+		Channel:       apResp.Channel,
+		Cached:        apResp.Cached,
+		PTKeyTTLHours: apResp.PTKeyTTLHours,
 	}
 
 	switch apResp.Status {
@@ -288,7 +299,8 @@ func (a *App) handleMyJdCheck(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body struct {
-		Ref string `json:"ref"`
+		Ref   string `json:"ref"`
+		Force bool   `json:"force"`
 	}
 	_ = decodeOptionalJSON(r, &body)
 
@@ -304,7 +316,7 @@ func (a *App) handleMyJdCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, _ := a.callAutopost(r.Context(), acc)
+	result, _ := a.callAutopost(r.Context(), acc, body.Force)
 
 	if result.Status == "error" {
 		result.Message += "\n您也可以尝试打开“京东购物”微信小程序，右下角点“我的”-右上角点“设置”-页面拉到底，点击“退出”，重新登录后返回此页面点击「重新扫码」。"
