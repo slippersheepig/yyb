@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
+	"strconv"
 	"time"
 )
 
@@ -163,29 +165,55 @@ func parseAutoAuthResponse(packet shortlinkPacket, saved WmpfSession, temp *manu
 	session.HostAppID = saved.Session.HostAppID
 	saved.Session = session
 	saved.AutoAuth = nextAuth
+	saved.AuthRotatedAt = time.Now().Unix()
 	saved.CreatedAt = time.Now()
 	return saved, nil
 }
 
-// autoAuthSession connects once and sends cmdAutoAuth (3198) exactly once.
-// consume() MUST persist AttemptedAt before transmission so a lost response
-// never causes a rotating AutoKey to be replayed on another LongLink node.
+// autoAuthSession dials up to 3 LongLink candidates BEFORE calling consume() so
+// a TCP/MMTLS dial failure never consumes the rotating AutoKey. Once connected,
+// consume() persists AttemptedAt and cmdAutoAuth (3198) is sent strictly once.
 func (p *Pool) autoAuthSession(ctx context.Context, saved WmpfSession, consume func() error) (WmpfSession, error) {
 	temp := &manualAuthTemp{}
 	body, err := buildAutoAuth(saved, temp)
 	if err != nil {
 		return WmpfSession{}, err
 	}
-	targets, err := getLonglinkTargets(ctx, p.cfg.LoginTimeout, p.cfg.DNSCacheTTL)
+	targets, err := getLonglinkTargets(ctx, min(p.cfg.ShortlinkTimeout, p.cfg.LoginTimeout/3), p.cfg.DNSCacheTTL)
 	if err != nil || len(targets) == 0 {
 		return WmpfSession{}, errors.New("native autoauth LongLink target unavailable")
 	}
-	targets = orderLonglinkTargets(targets, 6)
-	mc, err := connectMmtls(ctx, targets[0], p.cfg.LoginTimeout, saved.TCPProxy, p.cfg.TCPProxyFallbackDirect)
-	if err != nil {
-		return WmpfSession{}, err
+	candidates := longlinkLoginTargets(targets, 3)
+	dialCtx, cancelDial := context.WithTimeout(ctx, p.cfg.LoginTimeout)
+	defer cancelDial()
+
+	var mc *mmtlsClient
+	var dialErrs []error
+	for i, target := range candidates {
+		deadline, _ := dialCtx.Deadline()
+		attemptTimeout := time.Until(deadline) / time.Duration(len(candidates)-i)
+		if attemptTimeout <= 0 {
+			attemptTimeout = time.Second
+		}
+		attemptCtx, cancelAttempt := context.WithTimeout(dialCtx, attemptTimeout)
+		conn, dialErr := connectMmtls(attemptCtx, target, attemptTimeout, saved.TCPProxy, p.cfg.TCPProxyFallbackDirect)
+		if dialErr == nil {
+			dialErr = conn.rebindContext(dialCtx, p.cfg.LoginTimeout)
+		}
+		cancelAttempt()
+		if dialErr == nil {
+			mc = conn
+			break
+		}
+		dialErrs = append(dialErrs, fmt.Errorf("candidate %d/%d %s: %w", i+1, len(candidates), net.JoinHostPort(target.IP, strconv.Itoa(target.Port)), dialErr))
+	}
+	if mc == nil {
+		return WmpfSession{}, fmt.Errorf("native autoauth connect failed: %w", errors.Join(dialErrs...))
 	}
 	defer mc.close()
+	if err = mc.ctx.Err(); err != nil {
+		return WmpfSession{}, err
+	}
 	if err = consume(); err != nil {
 		return WmpfSession{}, err
 	}
@@ -211,14 +239,65 @@ func (p *Pool) autoAuthSession(ctx context.Context, saved WmpfSession, consume f
 		return next, errors.New("native autoauth returned no access PSK")
 	}
 	next.PSK = psk
+	next.RefreshPSK = pickRefreshPSK(psks)
 	next.ShortlinkTargets = getShortlinkTargets(ctx, p.cfg.ShortlinkTimeout, p.cfg.DNSCacheTTL)
 	return next, nil
+}
+
+// HasNativeRecovery reports whether accountID has an unconsumed native AutoAuth
+// key in its cached WmpfSession for tcpProxy.
+func (p *Pool) HasNativeRecovery(ctx context.Context, accountID int64, tcpProxy string) bool {
+	if p.db == nil {
+		return false
+	}
+	effective := effectiveProxy(tcpProxy, p.cfg.TCPProxy)
+	row, err := p.db.GetSessionAny(ctx, accountID, effective)
+	if err != nil {
+		return false
+	}
+	saved, err := sessionFromBlob(row.SessionBlob)
+	return err == nil && saved.AutoAuth.Usable() && len(saved.Session.F9) > 0 && len(saved.Session.DeviceID) > 0
+}
+
+// NativeSessionNeedsRenewal reports whether an eligible native AutoAuth session
+// has aged past maxAge since its last ManualAuth/AutoAuth rotation or has a PSK
+// expiring within pskAhead.
+func (p *Pool) NativeSessionNeedsRenewal(ctx context.Context, accountID int64, tcpProxy string, now time.Time, maxAge, pskAhead time.Duration) bool {
+	if p.db == nil {
+		return false
+	}
+	effective := effectiveProxy(tcpProxy, p.cfg.TCPProxy)
+	row, err := p.db.GetSessionAny(ctx, accountID, effective)
+	if err != nil {
+		return false
+	}
+	saved, err := sessionFromBlob(row.SessionBlob)
+	if err != nil || !saved.AutoAuth.Usable() {
+		return false
+	}
+	rotatedAt := saved.AuthRotatedAt
+	if rotatedAt <= 0 {
+		rotatedAt = row.CreatedAt
+	}
+	if maxAge > 0 && (rotatedAt <= 0 || now.Sub(time.Unix(rotatedAt, 0)) >= maxAge) {
+		return true
+	}
+	if pskAhead > 0 && saved.PSK.ExpiredAt > 0 && now.Add(pskAhead).Unix() >= saved.PSK.ExpiredAt {
+		return true
+	}
+	return false
 }
 
 // TryNativeAutoAuth attempts an independent iLink AutoAuth (cmd 3198) rotation
 // using persisted AutoKey/EncKey material from the cached session, without
 // needing a valid OAuth token or login_buffer.
 func (p *Pool) TryNativeAutoAuth(ctx context.Context, accountID int64, tcpProxy string) error {
+	codeLock := p.codeLockFor(accountID)
+	if err := acquire(ctx, codeLock); err != nil {
+		return err
+	}
+	defer release(codeLock)
+
 	effective := effectiveProxy(tcpProxy, p.cfg.TCPProxy)
 	lock := p.lockFor(fmt.Sprintf("%d\x00%s", accountID, effective))
 	lock.Lock()
@@ -260,6 +339,7 @@ func (p *Pool) TryNativeAutoAuth(ctx context.Context, accountID int64, tcpProxy 
 	if saveErr := p.db.PutSession(saveCtx, accountID, &uin, next.toBlob(), expiresAt, effective); saveErr != nil {
 		return saveErr
 	}
+	p.clearStaleStrikes(accountID, effective)
 	log.Printf("[pool] account %d native AutoAuth succeeded (uin=%d, psk_lifetime=%ds)", accountID, uin, next.PSK.Lifetime)
 	return exchangeErr
 }
