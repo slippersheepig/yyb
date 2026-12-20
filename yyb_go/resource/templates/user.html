@@ -398,8 +398,9 @@
     }
 
     function statusBadge(status) {
-      const cls = status === 'alive' ? 'alive' : status === 'expired' ? 'expired' : 'unknown';
-      const text = status === 'alive' ? '授权正常' : status === 'expired' ? '已过期·需重扫' : '待确认';
+      const isOk = status === 'alive' || status === 'session_only';
+      const cls = isOk ? 'alive' : status === 'expired' ? 'expired' : 'unknown';
+      const text = status === 'alive' ? '授权正常' : status === 'session_only' ? '协议会话可用' : status === 'expired' ? '已过期·需重扫' : '待确认';
       return `<span class="status-badge ${cls}"><span class="status-dot"></span>${text}</span>`;
     }
 
@@ -471,11 +472,14 @@
       let sessionDesc = '<span class="tag-pill tag-muted">尚未建立缓存</span>';
       if (detail.session_cached) {
         const aaTag = detail.autoauth_ready ? ' · 原生AutoAuth就绪' : '';
-        sessionDesc = `<span class="tag-pill tag-ok">已缓存${aaTag}</span>`;
+        const subTag = detail.subscription_connected === true ? ' · 设备订阅在线' : '';
+        sessionDesc = `<span class="tag-pill tag-ok">已缓存${aaTag}${subTag}</span>`;
       }
       let oauthDesc = '<span class="tag-pill tag-muted">无续期票据</span>';
       if (acc.status === 'expired') {
         oauthDesc = '<span class="tag-pill tag-warn">凭据已失效，请重新扫码</span>';
+      } else if (acc.status === 'session_only') {
+        oauthDesc = '<span class="tag-pill tag-ok">仅协议会话保活 (AutoAuth)</span>';
       } else if (detail.has_refresh_token) {
         oauthDesc = detail.oauth_expires_at
           ? `<span style="font-size:12.5px">${escapeHTML(formatRelativeFuture(detail.oauth_expires_at))}</span>`
@@ -483,9 +487,13 @@
       }
 
       const ch = detail.scan_channel || acc.scan_channel || 'appstore';
-      const channelBadge = ch === 'pcmgr'
-        ? '<span class="tag-pill tag-ok">🛡️ 腾讯电脑管家</span>'
-        : '<span class="tag-pill tag-muted">📱 腾讯应用宝</span>';
+      const CHANNEL_BADGES = {
+        pcmgr: '<span class="tag-pill tag-ok">🛡️ 腾讯电脑管家</span>',
+        appstore: '<span class="tag-pill tag-muted">📱 腾讯应用宝</span>',
+        gameassist: '<span class="tag-pill tag-ok">🎮 腾讯手游助手</span>',
+        qbbrowser: '<span class="tag-pill tag-ok">🌐 QQ浏览器</span>'
+      };
+      const channelBadge = CHANNEL_BADGES[ch] || CHANNEL_BADGES.appstore;
 
       let pushStatusBadge = detail.wxpusher_bound
         ? `<span class="tag-pill tag-ok">已绑定 (${escapeHTML(detail.wxpusher_uid_masked || acc.wxpusher_uid || '')})</span>`
@@ -587,7 +595,7 @@
               <button class="btn btn-jd btn-block" id="jdBtn" onclick="runJdCheck()">📱 验证并获取京东CK</button>
               <button class="btn btn-green btn-block" id="copyCkBtn" onclick="copyJdCk()" style="display:none">📋 复制京东CK</button>
               <div class="action-row">
-                <a class="btn btn-ghost" href="/">📷 返回首页重扫</a>
+                <a class="btn btn-ghost" href="/?ref=${encodeURIComponent(acc.openid)}&channel=${encodeURIComponent(ch)}">📷 返回首页重扫</a>
                 ${resp.is_admin ? '<a class="btn btn-ghost" href="/admin">⚙️ 管理后台</a>' : ''}
               </div>
             </div>
@@ -638,7 +646,8 @@
         renderPage(resp);
         await loadWxPusherStatus(true);
         const st = (resp.account && resp.account.status) || '';
-        showToast(st === 'alive' ? '✅ 微信授权状态正常' : '⚠️ 微信授权已失效，请重新扫码', st !== 'alive');
+        const stOk = st === 'alive' || st === 'session_only';
+        showToast(stOk ? '✅ 微信授权状态正常' : '⚠️ 微信授权已失效，请重新扫码', !stOk);
       } catch (e) {
         showToast('检测失败：' + (e.message || '网络异常'), true);
         btn.disabled = false;
