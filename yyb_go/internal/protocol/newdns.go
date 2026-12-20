@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,8 +20,20 @@ const (
 	longlinkDomain  = "longcloud.weixin.com"
 	shortlinkDomain = "shortcloud.weixin.com"
 	protoMMTLS      = "mmtlsovertcp"
+	protoHTTP       = "http"
 	defaultUA       = "MicroMessenger Client"
 )
+
+// shortlinkFallbackTargets are reachable shortlink endpoints returned by the
+// official HTTPDNS (shortcloud.weixin.com -> aewebproxy.weixin.qq.com) after
+// the 2026-10 domain migration. The legacy fallback 120.241.131.173 was
+// decommissioned by WeChat.
+var shortlinkFallbackTargets = []Target{
+	{IP: "116.128.171.253", Port: 80},
+	{IP: "140.207.120.146", Port: 80},
+	{IP: "182.50.15.223", Port: 80},
+	{IP: "182.50.15.171", Port: 80},
+}
 
 type Target struct {
 	IP   string `json:"ip"`
@@ -45,9 +56,15 @@ var dnsCache = struct {
 	entries map[string]dnsCacheEntry
 }{entries: map[string]dnsCacheEntry{}}
 
-func buildDNSQuery(clientVersion int, deviceType string, uin int) string {
+func buildDNSQuery(ver int, deviceType string, uin int) string {
+	if ver == 0 {
+		ver = clientVersion
+	}
+	if deviceType == "" {
+		deviceType = "Windows"
+	}
 	v := url.Values{}
-	v.Set("clientversion", strconv.Itoa(clientVersion))
+	v.Set("clientversion", strconv.Itoa(ver))
 	v.Set("devicetype", deviceType)
 	v.Set("uin", strconv.Itoa(uin))
 	v.Set("format", "json")
@@ -64,10 +81,10 @@ func requestNewDNS(ctx context.Context, connectTo string, timeout time.Duration)
 		return 0, nil, "", err
 	}
 	defer conn.Close()
-	if timeout > 0 {
-		_ = conn.SetDeadline(time.Now().Add(timeout))
-	}
-	path := newdnsPath + "?" + buildDNSQuery(clientVersion, "Windows", 0)
+	stopCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopCancel()
+	_ = conn.SetDeadline(ioDeadline(ctx, timeout))
+	path := newdnsPath + "?" + buildDNSQuery(0, "Windows", 0)
 	req := fmt.Sprintf("GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: %s\r\nAccept: */*\r\nConnection: close\r\n\r\n", path, newdnsHost, defaultUA)
 	if _, err = conn.Write([]byte(req)); err != nil {
 		return 0, nil, "", err
@@ -206,52 +223,114 @@ func serversFor(parsed map[string]dnsDomain, domain, proto string) []Target {
 
 func getLonglinkTargets(ctx context.Context, timeout, cacheTTL time.Duration) ([]Target, error) {
 	parsed, err := getDNSParsed(ctx, timeout, cacheTTL, false)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		if targets := serversFor(parsed, longlinkDomain, protoMMTLS); len(targets) > 0 {
+			return targets, nil
+		}
 	}
-	return serversFor(parsed, longlinkDomain, protoMMTLS), nil
+	return []Target{{IP: longlinkDomain, Port: 443}}, nil
 }
 
 func getShortlinkTargets(ctx context.Context, timeout, cacheTTL time.Duration) []Target {
 	parsed, err := getDNSParsed(ctx, timeout, cacheTTL, false)
-	if err != nil {
-		return []Target{{IP: "120.241.131.173", Port: 80}}
-	}
-	targets := serversFor(parsed, shortlinkDomain, "http")
-	seen := map[string]bool{}
-	var out []Target
-	for _, t := range targets {
-		if t.Port == 80 && !seen[t.IP] {
-			seen[t.IP] = true
-			out = append(out, t)
-		}
-	}
-	if len(out) == 0 {
-		return []Target{{IP: "120.241.131.173", Port: 80}}
-	}
-	return out
-}
-
-func orderLonglinkTargets(targets []Target, max int) []Target {
-	pref := []int{8080, 80, 443, 5000}
-	seen := map[string]bool{}
-	var out []Target
-	for _, p := range pref {
-		for _, t := range targets {
-			if t.Port == p && !seen[t.IP] {
-				seen[t.IP] = true
-				out = append(out, t)
+	if err == nil {
+		for _, proto := range []string{"mmtlsoverhttp", protoHTTP} {
+			targets := serversFor(parsed, shortlinkDomain, proto)
+			seen := map[string]bool{}
+			var out []Target
+			for _, t := range targets {
+				if t.Port == 80 && !seen[t.IP] {
+					seen[t.IP] = true
+					out = append(out, t)
+				}
+			}
+			if len(out) > 0 {
+				return appendShortlinkFallbacks(out)
 			}
 		}
 	}
-	if len(out) == 0 {
-		out = append(out, targets...)
+	return appendShortlinkFallbacks(nil)
+}
+
+func appendShortlinkFallbacks(targets []Target) []Target {
+	seen := make(map[Target]bool, len(targets)+len(shortlinkFallbackTargets)+1)
+	out := make([]Target, 0, len(targets)+len(shortlinkFallbackTargets)+1)
+	add := func(t Target) {
+		if t.IP == "" || t.Port <= 0 || seen[t] {
+			return
+		}
+		seen[t] = true
+		out = append(out, t)
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].IP < out[j].IP })
+	for _, t := range targets {
+		add(t)
+	}
+	for _, t := range shortlinkFallbackTargets {
+		add(t)
+	}
+	add(Target{IP: shortlinkDomain, Port: 80})
+	return out
+}
+
+func hasPublicShortlinkTarget(targets []Target) bool {
+	if len(targets) == 0 {
+		return true
+	}
+	for _, t := range targets {
+		host := strings.TrimSpace(t.IP)
+		if strings.EqualFold(host, shortlinkDomain) {
+			return true
+		}
+		ip := net.ParseIP(host)
+		if ip == nil {
+			continue
+		}
+		if !ip.IsLoopback() && !ip.IsPrivate() && !ip.IsLinkLocalUnicast() && !ip.IsLinkLocalMulticast() && !ip.IsUnspecified() {
+			return true
+		}
+	}
+	return false
+}
+
+func orderLonglinkTargets(targets []Target, max int) []Target {
+	pref := []int{443, 8080, 80, 5000}
+	seen := map[Target]bool{}
+	var out []Target
+	add := func(t Target) {
+		if !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	for _, p := range pref {
+		for _, t := range targets {
+			if t.Port == p {
+				add(t)
+			}
+		}
+	}
+	for _, t := range targets {
+		add(t)
+	}
 	if max > 0 && len(out) > max {
 		out = out[:max]
 	}
 	return out
+}
+
+func longlinkLoginTargets(targets []Target, max int) []Target {
+	fallback := Target{IP: longlinkDomain, Port: 443}
+	ordered := orderLonglinkTargets(targets, 0)
+	out := make([]Target, 0, len(ordered)+1)
+	for _, target := range ordered {
+		if target != fallback {
+			out = append(out, target)
+		}
+	}
+	if max > 0 && len(out) >= max {
+		out = out[:max-1]
+	}
+	return append(out, fallback)
 }
 
 func splitHTTP(raw []byte) (string, []byte) {
