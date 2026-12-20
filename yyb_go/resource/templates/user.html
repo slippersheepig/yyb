@@ -8,20 +8,64 @@
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
     body {
       min-height: 100vh;
-      background: #f3f5f9;
+      background-color: #f3f6fb;
+      background-image:
+        radial-gradient(circle at 12% 8%, rgba(37, 99, 235, 0.08), transparent 36%),
+        radial-gradient(circle at 88% 6%, rgba(79, 70, 229, 0.07), transparent 36%);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
       color: #1f2937;
       display: flex;
       justify-content: center;
       align-items: flex-start;
-      padding: 24px 14px 40px;
+      padding: 26px 22px 48px;
     }
     .page-wrap {
       width: 100%;
-      max-width: 540px;
+      max-width: 1120px;
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 20px;
+    }
+    .dashboard-grid {
+      display: grid;
+      grid-template-columns: 380px minmax(0, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+    .col-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      min-width: 0;
+    }
+    .quick-metrics {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      border-top: 1px solid #eef0f4;
+      background: #ffffff;
+    }
+    .qm-item {
+      padding: 13px 18px;
+      border-right: 1px solid #f1f5f9;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+    }
+    .qm-item:last-child { border-right: none; }
+    .qm-label {
+      font-size: 11.5px;
+      color: #6b7280;
+      font-weight: 600;
+    }
+    .qm-val {
+      font-size: 13px;
+      font-weight: 600;
+      color: #111827;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 4px;
     }
     .card {
       background: #ffffff;
@@ -71,22 +115,25 @@
     }
     .hero-actions {
       display: flex;
-      flex-direction: column;
-      gap: 6px;
+      flex-direction: row;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
       flex-shrink: 0;
     }
     .chip-btn {
       background: rgba(255, 255, 255, 0.18);
       color: #ffffff;
       border: 1px solid rgba(255, 255, 255, 0.28);
-      padding: 5px 11px;
-      border-radius: 8px;
-      font-size: 12px;
+      padding: 7px 13px;
+      border-radius: 9px;
+      font-size: 12.5px;
       font-weight: 600;
       cursor: pointer;
       text-decoration: none;
       text-align: center;
       transition: background 0.2s;
+      white-space: nowrap;
     }
     .chip-btn:hover { background: rgba(255, 255, 255, 0.28); }
     .chip-btn:disabled { opacity: 0.6; cursor: not-allowed; }
@@ -267,8 +314,8 @@
       margin-bottom: 12px;
     }
     .wxp-qr-img {
-      width: 200px;
-      height: 200px;
+      width: 176px;
+      height: 176px;
       object-fit: contain;
       border-radius: 10px;
       border: 1px solid #e5e7eb;
@@ -356,27 +403,38 @@
       letter-spacing: 0.5px;
     }
     .script-list {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
     }
     .script-item {
       display: flex;
-      align-items: flex-start;
+      flex-direction: column;
       justify-content: space-between;
-      gap: 12px;
-      padding: 12px 14px;
+      gap: 8px;
+      padding: 13px 15px;
       border-radius: 12px;
       border: 1px solid #e5e7eb;
       background: #ffffff;
-      transition: border-color 0.2s, background 0.2s;
+      transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
+      height: 100%;
+    }
+    .script-item:hover:not(.locked) {
+      border-color: #cbd5e1;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    }
+    .script-item-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
     }
     .script-item.checked {
       border-color: #93c5fd;
       background: #f8fbff;
     }
     .script-item.locked {
-      opacity: 0.62;
+      opacity: 0.65;
       background: #f9fafb;
     }
     .script-info { flex: 1; min-width: 0; }
@@ -573,11 +631,21 @@
     }
     .btn-danger-solid:hover { opacity: 0.92; }
 
-    @media (max-width: 480px) {
+    @media (max-width: 960px) {
+      .page-wrap { max-width: 720px; }
+      .dashboard-grid { grid-template-columns: 1fr; }
+      .quick-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .qm-item:nth-child(2) { border-right: none; }
+      .qm-item:nth-child(1), .qm-item:nth-child(2) { border-bottom: 1px solid #f1f5f9; }
+    }
+
+    @media (max-width: 640px) {
       body { padding: 12px 10px 30px; }
-      .hero-header { padding: 18px 16px; }
+      .hero-header { padding: 18px 16px; flex-direction: column; align-items: stretch; }
+      .hero-actions { justify-content: flex-start; }
       .section-head { padding: 14px 16px 10px; }
       .section-body { padding: 12px 16px 16px; }
+      .script-list { grid-template-columns: 1fr; }
       .action-row { flex-direction: column; }
     }
   </style>
@@ -801,126 +869,130 @@
 
       const wrap = $('pageWrap');
       wrap.innerHTML = `
-        <!-- 1. 顶部个人卡片 -->
-        <div class="card">
+        <!-- 顶部通栏个人概览卡片 -->
+        <div class="card hero-card">
           <div class="hero-header">
             <div class="hero-left">
               <div class="avatar">
                 <img src="/api/my/avatar?t=${Date.now()}" alt="头像" onerror="this.style.display='none';this.parentElement.textContent='${escapeHTML(initial)}'">
               </div>
               <div class="hero-meta">
-                <h1>${escapeHTML(name)}</h1>
-                <div>${statusBadge(acc.status)}</div>
+                <h1>${escapeHTML(name)} <span style="font-size:12.5px;font-weight:500;opacity:0.78;margin-left:4px">#${escapeHTML(acc.id ?? '—')}</span></h1>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${statusBadge(acc.status)}</div>
               </div>
             </div>
             <div class="hero-actions">
               <button class="chip-btn" id="checkLiveBtn" onclick="refreshMyLiveness()">🔄 检测状态</button>
+              <a class="chip-btn" href="/?ref=${encodeURIComponent(acc.openid)}&channel=${encodeURIComponent(ch)}">📷 返回重扫</a>
+              ${resp.is_admin ? '<a class="chip-btn" href="/admin">⚙️ 管理后台</a>' : ''}
               <button class="chip-btn" onclick="doLogout()">退出登录</button>
             </div>
           </div>
-
-          <!-- 账号详细状态列表 -->
-          <div class="section-head">
-            <h2>📋 账号详情与运行状态</h2>
-            <span style="font-size:12px;color:#6b7280">ID #${escapeHTML(acc.id ?? '—')}</span>
-          </div>
-          <div class="section-body">
-            <div class="detail-grid">
-              <div class="info-row">
-                <span class="label">微信授权状态</span>
-                <span class="value">${statusBadge(acc.status)}</span>
-              </div>
-              <div class="info-row">
-                <span class="label">授权登录通道</span>
-                <span class="value">${channelBadge}</span>
-              </div>
-              <div class="info-row">
-                <span class="label">消息推送绑定</span>
-                <span class="value" id="summaryPushBadge">${pushStatusBadge}</span>
-              </div>
-              <div class="info-row">
-                <span class="label">公众号关注门禁</span>
-                <span class="value" id="summaryGzhBadge">${gzhStatusBadge}</span>
-              </div>
-              <div class="info-row">
-                <span class="label">OpenID (账号标识)</span>
-                <span class="value">
-                  <span class="mono">${escapeHTML(acc.openid)}</span>
-                  <button class="mini-btn" onclick="copyText(_currentOpenID, '✅ OpenID 已复制')">复制</button>
-                </span>
-              </div>
-              <div class="info-row">
-                <span class="label">微信 UIN</span>
-                <span class="value mono">${escapeHTML(acc.uin ?? '—')}</span>
-              </div>
-              <div class="info-row">
-                <span class="label">底层协议会话</span>
-                <span class="value">${sessionDesc}</span>
-              </div>
-              <div class="info-row">
-                <span class="label">OAuth 下次续期</span>
-                <span class="value">${oauthDesc}</span>
-              </div>
-              <div class="info-row">
-                <span class="label">最近状态检测</span>
-                <span class="value">${formatTime(acc.last_checked_at)}</span>
-              </div>
-              <div class="info-row">
-                <span class="label">最近授权更新</span>
-                <span class="value">${formatTime(acc.updated_at)}</span>
-              </div>
-              <div class="info-row">
-                <span class="label">首次添加时间</span>
-                <span class="value">${formatTime(acc.created_at)}</span>
-              </div>
+          <div class="quick-metrics">
+            <div class="qm-item">
+              <span class="qm-label">授权登录通道</span>
+              <div class="qm-val">${channelBadge}</div>
             </div>
-
-            ${riskBanner}
-
-            <div class="action-stack" style="margin-top:16px">
-              <button class="btn btn-jd btn-block" id="jdBtn" onclick="runJdCheck()">📱 验证并获取京东CK</button>
-              <button class="btn btn-green btn-block" id="copyCkBtn" onclick="copyJdCk()" style="display:none">📋 复制京东CK</button>
-              <div class="action-row">
-                <a class="btn btn-ghost" href="/?ref=${encodeURIComponent(acc.openid)}&channel=${encodeURIComponent(ch)}">📷 返回首页重扫</a>
-                ${resp.is_admin ? '<a class="btn btn-ghost" href="/admin">⚙️ 管理后台</a>' : ''}
-              </div>
+            <div class="qm-item">
+              <span class="qm-label">公众号关注门禁</span>
+              <div class="qm-val" id="summaryGzhBadge">${gzhStatusBadge}</div>
+            </div>
+            <div class="qm-item">
+              <span class="qm-label">WxPusher 推送提醒</span>
+              <div class="qm-val" id="summaryPushBadge">${pushStatusBadge}</div>
+            </div>
+            <div class="qm-item">
+              <span class="qm-label">底层协议会话</span>
+              <div class="qm-val">${sessionDesc}</div>
             </div>
           </div>
         </div>
 
-        <!-- 2. 微信小程序定时自动任务（需先关注「3DS电影」公众号解锁） -->
-        <div class="card">
-          <div class="section-head">
-            <h2>🤖 微信小程序定时任务</h2>
-            <span id="scriptsHeadBadge" style="font-size:12px;color:#6b7280">自动调度 · 无需手动运行</span>
-          </div>
-          <div class="section-body" id="scriptsSectionBody">
-            <div style="text-align:center;padding:18px 0;color:#6b7280;font-size:13px">正在加载小程序任务配置…</div>
-          </div>
-        </div>
+        <!-- PC 端双栏主内容区（左：账号/京东/通知/注销；右：9项小程序定时任务网格） -->
+        <div class="dashboard-grid">
+          <div class="col-stack">
+            <!-- 左 1. 京东验证与账号详情 -->
+            <div class="card">
+              <div class="section-head">
+                <h2>📱 京东验证与账号详情</h2>
+                <span style="font-size:12px;color:#6b7280">自动续期中心</span>
+              </div>
+              <div class="section-body">
+                ${riskBanner}
+                <div class="action-stack" style="margin-bottom:14px">
+                  <button class="btn btn-jd btn-block" id="jdBtn" onclick="runJdCheck()">📱 验证并获取京东CK</button>
+                  <button class="btn btn-green btn-block" id="copyCkBtn" onclick="copyJdCk()" style="display:none">📋 复制京东CK</button>
+                </div>
 
-        <!-- 3. WxPusher 消息提醒绑定卡片 -->
-        <div class="card">
-          <div class="section-head">
-            <h2>🔔 WxPusher 实时消息提醒</h2>
-            <a href="https://wxpusher.zjiecode.com/download/" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:#2563eb;text-decoration:none;font-weight:600">下载客户端 ↗</a>
-          </div>
-          <div class="section-body" id="wxpSectionBody">
-            <div style="text-align:center;padding:18px 0;color:#6b7280;font-size:13px">正在加载 WxPusher 绑定状态…</div>
-          </div>
-        </div>
-
-        <!-- 4. 危险操作：自助注销并清空账号与记录 -->
-        <div class="card danger-card">
-          <div class="section-head">
-            <h2>⚠️ 账号注销与数据清理</h2>
-            <span style="font-size:12px;color:#b91c1c">不可撤销</span>
-          </div>
-          <div class="section-body">
-            <div style="font-size:12.5px;color:#6b7280;line-height:1.65;margin-bottom:12px">
-              如果您后续不再需要使用本平台，可随时自行彻底注销当前微信账号并清空所有授权凭证、公众号绑定、小程序任务开关、执行日志及推送绑定记录。
+                <div class="detail-grid">
+                  <div class="info-row">
+                    <span class="label">OpenID</span>
+                    <span class="value">
+                      <span class="mono">${escapeHTML(acc.openid)}</span>
+                      <button class="mini-btn" onclick="copyText(_currentOpenID, '✅ OpenID 已复制')">复制</button>
+                    </span>
+                  </div>
+                  <div class="info-row">
+                    <span class="label">微信 UIN</span>
+                    <span class="value mono">${escapeHTML(acc.uin ?? '—')}</span>
+                  </div>
+                  <div class="info-row">
+                    <span class="label">OAuth 下次续期</span>
+                    <span class="value">${oauthDesc}</span>
+                  </div>
+                  <div class="info-row">
+                    <span class="label">最近状态检测</span>
+                    <span class="value">${formatTime(acc.last_checked_at)}</span>
+                  </div>
+                  <div class="info-row">
+                    <span class="label">最近授权更新</span>
+                    <span class="value">${formatTime(acc.updated_at)}</span>
+                  </div>
+                  <div class="info-row">
+                    <span class="label">首次添加时间</span>
+                    <span class="value">${formatTime(acc.created_at)}</span>
+                  </div>
+                </div>
+              </div>
             </div>
-            <button class="btn btn-danger-ghost btn-sm btn-block" type="button" onclick="openDeleteModal()">🗑️ 注销并彻底删除我的账号与全部记录</button>
+
+            <!-- 左 2. WxPusher 消息提醒绑定卡片 -->
+            <div class="card">
+              <div class="section-head">
+                <h2>🔔 WxPusher 实时消息提醒</h2>
+                <a href="https://wxpusher.zjiecode.com/download/" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:#2563eb;text-decoration:none;font-weight:600">下载客户端 ↗</a>
+              </div>
+              <div class="section-body" id="wxpSectionBody">
+                <div style="text-align:center;padding:18px 0;color:#6b7280;font-size:13px">正在加载 WxPusher 绑定状态…</div>
+              </div>
+            </div>
+
+            <!-- 左 3. 危险操作：自助注销并清空账号与记录 -->
+            <div class="card danger-card">
+              <div class="section-head">
+                <h2>⚠️ 账号注销与数据清理</h2>
+                <span style="font-size:12px;color:#b91c1c">不可撤销</span>
+              </div>
+              <div class="section-body">
+                <div style="font-size:12.5px;color:#6b7280;line-height:1.65;margin-bottom:12px">
+                  不再使用本平台时，可随时彻底注销当前微信账号并清空授权凭证、公众号关联、任务订阅、执行日志及缓存（不会取消您微信中对公众号的关注）。
+                </div>
+                <button class="btn btn-danger-ghost btn-sm btn-block" type="button" onclick="openDeleteModal()">🗑️ 注销并彻底删除我的账号与全部记录</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="col-stack">
+            <!-- 右侧主栏：微信小程序定时自动任务（双列卡片网格） -->
+            <div class="card">
+              <div class="section-head">
+                <h2>🤖 微信小程序定时任务</h2>
+                <span id="scriptsHeadBadge" style="font-size:12px;color:#6b7280">自动调度 · 无需手动运行</span>
+              </div>
+              <div class="section-body" id="scriptsSectionBody">
+                <div style="text-align:center;padding:24px 0;color:#6b7280;font-size:13px">正在加载小程序任务配置…</div>
+              </div>
+            </div>
           </div>
         </div>
       `;
@@ -1439,7 +1511,7 @@
       let topBanner = '';
       if (!bound && unsubscribed) {
         const code = data.bind_code || '';
-        const cmdText = code ? `yyb 绑定 ${code}` : '';
+        const cmdText = code ? `绑定 ${code}` : '';
         topBanner = `
           <div class="gzh-unlock-box" style="background:#fef2f2;border-color:#fecaca">
             <div style="font-size:14px;font-weight:700;color:#991b1b;margin-bottom:6px">
@@ -1469,7 +1541,7 @@
         `;
       } else if (!bound && expired) {
         const code = data.bind_code || '';
-        const cmdText = code ? `yyb 绑定 ${code}` : '';
+        const cmdText = code ? `绑定 ${code}` : '';
         topBanner = `
           <div class="gzh-unlock-box" style="background:#fffbeb;border-color:#fde68a">
             <div style="font-size:14px;font-weight:700;color:#92400e;margin-bottom:6px">
@@ -1503,14 +1575,14 @@
         `;
       } else if (!bound) {
         const code = data.bind_code || '';
-        const cmdText = code ? `yyb 绑定 ${code}` : '';
+        const cmdText = code ? `绑定 ${code}` : '';
         const ttlNotice = ttlDays > 0
           ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#eff6ff;border:1px solid #dbeafe;font-size:12px;color:#1e40af;line-height:1.55">
                📅 <strong>周期复验说明：</strong>因微信订阅号接口限制，为确保持续关注，验证有效期为 <strong>${ttlDays} 天</strong>。到期前 3 天 WxPusher 会自动提醒；后续续期<strong>无需再打开网页或重新抄码</strong>，只需在「${escapeHTML(gzhName)}」公众号发送 <code>yyb 续期</code> 即可一键延长 ${ttlDays} 天（已选任务配置永久保留，不会丢失）。
              </div>`
           : (realtimeProxy
             ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;font-size:12px;color:#065f46;line-height:1.55">
-                 🛡️ <strong>一次绑定·长期有效：</strong>完成绑定后，只要保持关注「${escapeHTML(gzhName)}」公众号即永久免复验、零打扰；若取消关注则自动暂停任务并保留您的勾选配置，重新关注即可自动恢复。
+                 🛡️ <strong>一次绑定·长期有效：</strong>完成首次绑定后，只要保持关注「${escapeHTML(gzhName)}」公众号即永久免复验、零打扰；若取消关注则自动暂停任务并保留您的勾选配置，重新关注即可自动恢复。
                </div>`
             : '');
         topBanner = `
@@ -1520,8 +1592,8 @@
             </div>
             <div style="font-size:12.5px;color:#475569;line-height:1.65">
               1. 微信扫描下方二维码关注「<strong>${escapeHTML(gzhName)}</strong>」公众号；<br>
-              2. 点击生成 6 位绑定码，并在公众号对话窗口发送指令：<code style="background:#e2e8f0;padding:1px 5px;border-radius:4px">yyb 绑定 绑定码</code>；<br>
-              3. 收到绑定成功回复后，本页将自动解锁任务开关（由后台按定时执行，无需手动操作）。
+              2. 点击生成 6 位绑定码，并在公众号对话窗口发送：<code style="background:#e2e8f0;padding:1px 5px;border-radius:4px">绑定 6位数字</code>（用于关联当前网页账号，仅需首次操作一次）；<br>
+              3. 收到绑定成功回复后，本页将自动解锁全部任务开关（由后台按定时执行，无需手动操作）。
             </div>
             ${ttlNotice}
             <div class="gzh-qr-wrap">
@@ -1597,20 +1669,26 @@
         }
         return `
           <div class="${rowCls}" data-script-row="${escapeHTML(s.key)}">
-            <div class="script-info">
-              <div class="script-title-row">
-                <span class="script-name">${escapeHTML(s.name)}</span>
-                <span class="script-cron">⏰ ${escapeHTML(s.cron_desc)}</span>
-                ${phoneTag}
-                ${maintTag}
+            <div>
+              <div class="script-item-top">
+                <div class="script-info">
+                  <div class="script-title-row">
+                    <span class="script-name">${escapeHTML(s.name)}</span>
+                    ${maintTag}
+                  </div>
+                  <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px">
+                    <span class="script-cron">⏰ ${escapeHTML(s.cron_desc)}</span>
+                    ${phoneTag}
+                  </div>
+                </div>
+                <label class="switch-wrap" title="${disabled ? (s.global_disabled ? '管理员已暂停该脚本' : '请先关注公众号解锁') : '开关此定时脚本'}">
+                  <input type="checkbox" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''} onchange="onScriptSwitchChange('${escapeHTML(s.key)}', this.checked)">
+                  <span class="switch-slider"></span>
+                </label>
               </div>
               <div class="script-desc">${escapeHTML(s.description)}</div>
-              ${lastRunHtml}
             </div>
-            <label class="switch-wrap" title="${disabled ? (s.global_disabled ? '管理员已暂停该脚本' : '请先关注公众号解锁') : '开关此定时脚本'}">
-              <input type="checkbox" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''} onchange="onScriptSwitchChange('${escapeHTML(s.key)}', this.checked)">
-              <span class="switch-slider"></span>
-            </label>
+            ${lastRunHtml}
           </div>
         `;
       }).join('');
