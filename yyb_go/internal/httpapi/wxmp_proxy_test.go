@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"yyb_go/internal/store"
 )
@@ -167,5 +168,68 @@ func TestWxMpProxyTransparentForwardAndUnsubscribeRestore(t *testing.T) {
 	eligible, _ = db.ListEligibleAccountsForScript(ctx, "fzqd", 0)
 	if len(eligible) != 1 {
 		t.Fatalf("expected 1 eligible account auto-restored on re-subscribe, got %d", len(eligible))
+	}
+}
+
+func TestSelfDeleteRequiresConfirmAndCascades(t *testing.T) {
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	ctx := context.Background()
+	statusAlive := "alive"
+	acc, err := db.UpsertAccount(ctx, "oSelfDel1", "buf1", nil, nil, nil, nil, nil, &statusAlive)
+	if err != nil {
+		t.Fatalf("upsert account: %v", err)
+	}
+	tok, err := db.CreateUserSession(ctx, acc.ID, 3600)
+	if err != nil {
+		t.Fatalf("create user session: %v", err)
+	}
+	if err := db.SetUserScriptPrefs(ctx, acc.ID, map[string]bool{"fzqd": true}); err != nil {
+		t.Fatalf("set script prefs: %v", err)
+	}
+	if _, err := db.UpsertWxPusherBinding(ctx, acc.ID, "UID_testselfdelete12345", "manual"); err != nil {
+		t.Fatalf("upsert wxpusher: %v", err)
+	}
+
+	app := &App{
+		db:                     db,
+		rejectedAccountDevices: map[int64]string{},
+		ualFailUntil:           map[int64]time.Time{},
+		wxpSessions:            map[int64]*wxPusherQRSession{},
+		wxpLastTest:            map[int64]time.Time{},
+	}
+
+	// 1. Missing/wrong confirm phrase must fail with 400 and keep account intact
+	reqBad := httptest.NewRequest(http.MethodPost, "/api/my/delete", strings.NewReader(`{"confirm":"随便填"}`))
+	reqBad.AddCookie(&http.Cookie{Name: "yyb_user", Value: tok})
+	recBad := httptest.NewRecorder()
+	app.handleMyDelete(recBad, reqBad)
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for wrong confirm phrase, got %d", recBad.Code)
+	}
+	if _, err := db.GetAccount(ctx, acc.ID); err != nil {
+		t.Fatalf("account should still exist after rejected delete: %v", err)
+	}
+
+	// 2. Valid confirm phrase deletes account & cascades all child tables and clears cookie
+	reqOK := httptest.NewRequest(http.MethodPost, "/api/my/delete", strings.NewReader(`{"confirm":"确认删除"}`))
+	reqOK.AddCookie(&http.Cookie{Name: "yyb_user", Value: tok})
+	recOK := httptest.NewRecorder()
+	app.handleMyDelete(recOK, reqOK)
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid self-delete, got %d %s", recOK.Code, recOK.Body.String())
+	}
+	if _, err := db.GetAccount(ctx, acc.ID); err == nil {
+		t.Fatalf("expected account to be deleted")
+	}
+	if prefs, _ := db.GetUserScriptPrefs(ctx, acc.ID); len(prefs) != 0 {
+		t.Fatalf("expected user_script_prefs to cascade delete, got %+v", prefs)
+	}
+	if _, err := db.GetWxPusherBinding(ctx, acc.ID); err == nil {
+		t.Fatalf("expected wxpusher_bindings to cascade delete")
 	}
 }
