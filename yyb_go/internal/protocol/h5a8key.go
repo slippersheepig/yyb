@@ -232,6 +232,7 @@ func executeA8KeyWebAuthorize(ctx context.Context, ticketedURL, callback, scope,
 		return "", errors.New("h5 a8key: authorization URL state mismatch")
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
 	defer transport.CloseIdleConnections()
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{
@@ -305,7 +306,7 @@ func (p *Pool) getH5CodeViaA8Key(ctx context.Context, st WmpfSession, appID, aut
 	if err != nil {
 		return nil, err
 	}
-	_, reply, err := p.sendEnvelope(ctx, st, envelope)
+	_, reply, err := p.sendEnvelopeWithReplay(ctx, st, envelope, false)
 	if err != nil {
 		return nil, wrapH5SendResult(err)
 	}
@@ -313,7 +314,18 @@ func (p *Pool) getH5CodeViaA8Key(ctx context.Context, st WmpfSession, appID, aut
 	if err != nil {
 		return nil, &H5AuthorizationAttemptError{Cause: err}
 	}
-	code, err := executeA8KeyWebAuthorize(ctx, ticketedURL, callback, scope, state)
+	parsedFull, parseErr := url.Parse(ticketedURL)
+	if parseErr != nil || (parsedFull.Scheme != "https" && parsedFull.Scheme != "http") || parsedFull.User != nil {
+		return nil, &H5AuthorizationAttemptError{Cause: errors.New("h5 a8key: unexpected authorization URL")}
+	}
+	var code string
+	if parsedFull.Scheme == "https" && parsedFull.Host == "open.weixin.qq.com" {
+		code, err = executeA8KeyWebAuthorize(ctx, ticketedURL, callback, scope, state)
+	} else {
+		// Silent authorization (snsapi_base or pre-authorized Official Account):
+		// WeChat GetA8Key already resolved FullURL directly to redirect_uri?code=...&state=...
+		code, err = h5OAuthCallbackCode(ticketedURL, callback, state)
+	}
 	if err != nil {
 		return nil, &H5AuthorizationAttemptError{Cause: err}
 	}
