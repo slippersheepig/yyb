@@ -363,6 +363,17 @@ func hybridECDHDecrypt(response []byte, temp *manualAuthTemp) ([]byte, error) {
 	return lz4Decompress(comp)
 }
 
+// ManualAuthRejectedError reports an explicit non-zero business status returned
+// by WeChat during LongLink ManualAuth (e.g. ret=-10 ticket expired/revoked).
+type ManualAuthRejectedError struct {
+	Stage string
+	Code  int32
+}
+
+func (e *ManualAuthRejectedError) Error() string {
+	return fmt.Sprintf("ManualAuthResponse %s rejected (ret=%d)", e.Stage, e.Code)
+}
+
 func extractBaseRet(m map[int]any) (int32, bool) {
 	if raw, ok := m[1].([]byte); ok {
 		base := pbParse(raw)
@@ -381,7 +392,7 @@ func extractSession(mar []byte) (AppSession, error) {
 	f3, ok := F[3].([]byte)
 	if !ok {
 		if ret, hasRet := extractBaseRet(F); hasRet && ret != 0 {
-			return AppSession{}, fmt.Errorf("ManualAuthResponse rejected (ret=%d): missing f3", ret)
+			return AppSession{}, &ManualAuthRejectedError{Stage: "base", Code: ret}
 		}
 		return AppSession{}, fmt.Errorf("ManualAuthResponse missing f3")
 	}
@@ -389,10 +400,10 @@ func extractSession(mar []byte) (AppSession, error) {
 	body2, ok := body[2].([]byte)
 	if !ok {
 		if ret, hasRet := extractBaseRet(body); hasRet && ret != 0 {
-			return AppSession{}, fmt.Errorf("ManualAuthResponse rejected (ret=%d): missing session block", ret)
+			return AppSession{}, &ManualAuthRejectedError{Stage: "unified", Code: ret}
 		}
 		if ret, hasRet := extractBaseRet(F); hasRet && ret != 0 {
-			return AppSession{}, fmt.Errorf("ManualAuthResponse rejected (ret=%d): missing session block", ret)
+			return AppSession{}, &ManualAuthRejectedError{Stage: "base", Code: ret}
 		}
 		return AppSession{}, fmt.Errorf("ManualAuthResponse missing session block")
 	}
@@ -594,7 +605,7 @@ func buildPhoneRequest(uin int64, appID string, hostAppID []byte) []byte {
 	sessDevice := stableSessDevice(uin)
 	aid := []byte(appID)
 	if string(hostAppID) == pcmgr.HostAppID {
-		raw, _ := json.Marshal(map[string]string{"appid": appID})
+		raw := []byte(`{"api_name":"webapi_getuserwxphone","data":{},"env":1}`)
 		body := make([]byte, 0, 140+len(raw))
 		body = append(body, pbLen(1, sessionInfo(uint32(uin), unifiedPCWindows, sessDevice))...)
 		body = append(body, pbLen(2, aid)...)
@@ -628,8 +639,8 @@ func buildOperateRequest(uin int64, appID string, payload map[string]any, hostAp
 	if string(hostAppID) == pcmgr.HostAppID {
 		versionType = 1
 	}
-	body = append(body, pbVar(5, versionType)...)
-	body = append(body, pbVar(6, 0)...)
+	body = append(body, pbVar(5, 0)...)
+	body = append(body, pbVar(6, versionType)...)
 	return buildJSAPIPlaintext(uin, appID, operateURL, operateCmdID, body, hostAppID, sessDevice), nil
 }
 
