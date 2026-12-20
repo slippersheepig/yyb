@@ -309,6 +309,153 @@
     }
     .uid-input:focus { border-color: #2563eb; }
 
+    /* MiniProgram Scripts & GZH Gate Section */
+    .gzh-unlock-box {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    .gzh-qr-wrap {
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      margin-top: 12px;
+      flex-wrap: wrap;
+    }
+    .gzh-qr-img {
+      width: 148px;
+      height: 148px;
+      object-fit: contain;
+      border-radius: 10px;
+      border: 1px solid #e5e7eb;
+      padding: 6px;
+      background: #ffffff;
+      flex-shrink: 0;
+    }
+    .gzh-cmd-box {
+      flex: 1;
+      min-width: 200px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .bind-code-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 9px;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1d4ed8;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+    }
+    .script-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .script-item {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid #e5e7eb;
+      background: #ffffff;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .script-item.checked {
+      border-color: #93c5fd;
+      background: #f8fbff;
+    }
+    .script-item.locked {
+      opacity: 0.62;
+      background: #f9fafb;
+    }
+    .script-info { flex: 1; min-width: 0; }
+    .script-title-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-bottom: 4px;
+    }
+    .script-name { font-size: 14px; font-weight: 700; color: #111827; }
+    .script-cron {
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: #eef2ff;
+      color: #4338ca;
+      font-weight: 600;
+    }
+    .script-phone-tag {
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: #fffbeb;
+      color: #b45309;
+      border: 1px solid #fde68a;
+      font-weight: 600;
+    }
+    .script-desc { font-size: 12.5px; color: #6b7280; line-height: 1.5; }
+    .script-lastrun {
+      margin-top: 6px;
+      padding: 6px 9px;
+      border-radius: 7px;
+      font-size: 12px;
+      line-height: 1.45;
+      word-break: break-word;
+    }
+    .script-lastrun.ok { background: #ecfdf5; color: #065f46; }
+    .script-lastrun.error { background: #fef2f2; color: #991b1b; }
+    .switch-wrap {
+      position: relative;
+      display: inline-block;
+      width: 44px;
+      height: 24px;
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+    .switch-wrap input { opacity: 0; width: 0; height: 0; }
+    .switch-slider {
+      position: absolute;
+      cursor: pointer;
+      inset: 0;
+      background: #d1d5db;
+      border-radius: 999px;
+      transition: background 0.2s;
+    }
+    .switch-slider::before {
+      content: "";
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      left: 3px;
+      top: 3px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+      transition: transform 0.2s;
+    }
+    .switch-wrap input:checked + .switch-slider { background: #2563eb; }
+    .switch-wrap input:checked + .switch-slider::before { transform: translateX(20px); }
+    .switch-wrap input:disabled + .switch-slider { opacity: 0.45; cursor: not-allowed; }
+    .script-toolbar {
+      display: flex;
+      gap: 8px;
+      margin-top: 14px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
     .spinner {
       display: inline-block;
       width: 15px;
@@ -347,6 +494,85 @@
     .toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
     .toast.error { background: #dc2626; }
 
+    /* Danger Zone & Two-Step Delete Modal */
+    .danger-card {
+      border-color: #fecaca;
+    }
+    .danger-card .section-head {
+      background: #fef2f2;
+      border-bottom-color: #fee2e2;
+    }
+    .danger-card .section-head h2 {
+      color: #b91c1c;
+    }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      backdrop-filter: blur(2px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 10000;
+    }
+    .modal-backdrop.show { display: flex; }
+    .modal-box {
+      width: 100%;
+      max-width: 440px;
+      background: #ffffff;
+      border-radius: 16px;
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+      border: 1px solid #fee2e2;
+      overflow: hidden;
+    }
+    .modal-head {
+      background: #fef2f2;
+      padding: 16px 20px;
+      border-bottom: 1px solid #fecaca;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .modal-head h3 { font-size: 16px; font-weight: 700; color: #991b1b; }
+    .modal-close {
+      border: none;
+      background: transparent;
+      color: #991b1b;
+      font-size: 20px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 2px 6px;
+    }
+    .modal-body { padding: 16px 20px 20px; font-size: 13px; color: #374151; line-height: 1.65; }
+    .modal-list {
+      margin: 10px 0 12px;
+      padding: 10px 14px 10px 26px;
+      background: #fff7ed;
+      border: 1px solid #fed7aa;
+      border-radius: 10px;
+      color: #9a3412;
+      font-size: 12.5px;
+    }
+    .modal-list li { margin-bottom: 4px; }
+    .modal-check {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin: 12px 0 10px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #111827;
+      cursor: pointer;
+      user-select: none;
+    }
+    .modal-check input { margin-top: 3px; width: 15px; height: 15px; cursor: pointer; }
+    .btn-danger-solid {
+      background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+      color: #ffffff;
+    }
+    .btn-danger-solid:hover { opacity: 0.92; }
+
     @media (max-width: 480px) {
       body { padding: 12px 10px 30px; }
       .hero-header { padding: 18px 16px; }
@@ -360,6 +586,41 @@
   <div class="page-wrap" id="pageWrap">
     <div class="card loading-card" id="loadingBox">正在加载账号详情…</div>
   </div>
+
+  <!-- 自助注销账号二次确认弹窗 -->
+  <div class="modal-backdrop" id="deleteAccModal" role="dialog" aria-modal="true" aria-labelledby="delModalTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 id="delModalTitle">⚠️ 确认永久注销并删除账号</h3>
+        <button class="modal-close" type="button" onclick="closeDeleteModal()" aria-label="关闭">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div>此操作<strong>不可撤销</strong>。确认后，系统将立即彻底清除当前微信账号在本平台的以下全部记录：</div>
+        <ul class="modal-list">
+          <li>微信扫码授权凭证、底层协议会话缓存及常驻设备订阅；</li>
+          <li>公众号关注绑定关系与全部 9 项微信小程序定时任务订阅；</li>
+          <li>历史定时任务执行日志与 WxPusher 实时推送绑定；</li>
+          <li>远端脚本执行器中属于本账号的本地状态与缓存目录。</li>
+        </ul>
+        <div style="font-size:12px;color:#6b7280">
+          注：如您此前已在青龙面板同步过京东 Cookie，已写入的环境变量不会被强制抹除，后续本平台将停止为您续期。
+        </div>
+        <label class="modal-check">
+          <input type="checkbox" id="delAckCheck" onchange="updateDeleteSubmitState()">
+          <span>我已知晓以上全部数据将被永久删除且无法恢复</span>
+        </label>
+        <div style="margin-bottom:14px">
+          <div style="font-size:12px;color:#4b5563;margin-bottom:5px">请在下方手动输入 <strong style="color:#dc2626">确认删除</strong> 以解锁删除按钮：</div>
+          <input class="uid-input" style="width:100%" id="delConfirmInput" type="text" autocomplete="off" placeholder="请输入：确认删除" oninput="updateDeleteSubmitState()">
+        </div>
+        <div class="action-row">
+          <button class="btn btn-ghost btn-sm" type="button" onclick="closeDeleteModal()">取消返回</button>
+          <button class="btn btn-danger-solid btn-sm" id="delSubmitBtn" type="button" disabled onclick="submitSelfDelete()">🗑️ 永久删除我的账号</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <script>
@@ -368,6 +629,9 @@
     let _wxpPollTimer = null;
     let _wxpCountdownTimer = null;
     let _wxpExpiresAt = 0;
+    let _gzhPollTimer = null;
+    let _scriptsData = null;
+    let _scriptDraft = {};
 
     function $(id) { return document.getElementById(id); }
 
@@ -458,6 +722,7 @@
     function stopWxPusherTimers() {
       if (_wxpPollTimer) { clearInterval(_wxpPollTimer); _wxpPollTimer = null; }
       if (_wxpCountdownTimer) { clearInterval(_wxpCountdownTimer); _wxpCountdownTimer = null; }
+      if (_gzhPollTimer) { clearInterval(_gzhPollTimer); _gzhPollTimer = null; }
     }
 
     // ── 渲染主页面 ──
@@ -498,6 +763,23 @@
       let pushStatusBadge = detail.wxpusher_bound
         ? `<span class="tag-pill tag-ok">已绑定 (${escapeHTML(detail.wxpusher_uid_masked || acc.wxpusher_uid || '')})</span>`
         : `<span class="tag-pill tag-warn">未绑定提醒</span>`;
+
+      const gzhName = detail.gzh_name || '3DS电影';
+      let gzhStatusBadge = `<span class="tag-pill tag-warn">🔒 未验证关注</span>`;
+      if (detail.gzh_bound) {
+        let remainHint = '';
+        if (detail.gzh_expire_at && detail.gzh_expire_at > 0) {
+          const daysLeft = Math.max(1, Math.ceil((detail.gzh_expire_at - Math.floor(Date.now() / 1000)) / 86400));
+          remainHint = `（剩 ${daysLeft} 天）`;
+        } else if (detail.gzh_realtime_proxy) {
+          remainHint = '（长期有效）';
+        }
+        gzhStatusBadge = `<span class="tag-pill tag-ok">✅ 已关注「${escapeHTML(gzhName)}」${remainHint}</span>`;
+      } else if (detail.gzh_unsubscribed) {
+        gzhStatusBadge = `<span class="tag-pill tag-warn">🚫 已取关·重新关注即恢复</span>`;
+      } else if (detail.gzh_expired) {
+        gzhStatusBadge = `<span class="tag-pill tag-warn">⏳ 已到期·请发「yyb 续期」</span>`;
+      }
 
       let riskBanner = `<div class="jd-result" id="jdResult"></div>`;
       if (acc.jd_risk_url && String(acc.jd_risk_url).trim()) {
@@ -557,6 +839,10 @@
                 <span class="value" id="summaryPushBadge">${pushStatusBadge}</span>
               </div>
               <div class="info-row">
+                <span class="label">公众号关注门禁</span>
+                <span class="value" id="summaryGzhBadge">${gzhStatusBadge}</span>
+              </div>
+              <div class="info-row">
                 <span class="label">OpenID (账号标识)</span>
                 <span class="value">
                   <span class="mono">${escapeHTML(acc.openid)}</span>
@@ -602,7 +888,18 @@
           </div>
         </div>
 
-        <!-- 2. WxPusher 消息提醒绑定卡片（替换原微信公众号二维码区域） -->
+        <!-- 2. 微信小程序定时自动任务（需先关注「3DS电影」公众号解锁） -->
+        <div class="card">
+          <div class="section-head">
+            <h2>🤖 微信小程序定时任务</h2>
+            <span id="scriptsHeadBadge" style="font-size:12px;color:#6b7280">自动调度 · 无需手动运行</span>
+          </div>
+          <div class="section-body" id="scriptsSectionBody">
+            <div style="text-align:center;padding:18px 0;color:#6b7280;font-size:13px">正在加载小程序任务配置…</div>
+          </div>
+        </div>
+
+        <!-- 3. WxPusher 消息提醒绑定卡片 -->
         <div class="card">
           <div class="section-head">
             <h2>🔔 WxPusher 实时消息提醒</h2>
@@ -610,6 +907,20 @@
           </div>
           <div class="section-body" id="wxpSectionBody">
             <div style="text-align:center;padding:18px 0;color:#6b7280;font-size:13px">正在加载 WxPusher 绑定状态…</div>
+          </div>
+        </div>
+
+        <!-- 4. 危险操作：自助注销并清空账号与记录 -->
+        <div class="card danger-card">
+          <div class="section-head">
+            <h2>⚠️ 账号注销与数据清理</h2>
+            <span style="font-size:12px;color:#b91c1c">不可撤销</span>
+          </div>
+          <div class="section-body">
+            <div style="font-size:12.5px;color:#6b7280;line-height:1.65;margin-bottom:12px">
+              如果您后续不再需要使用本平台，可随时自行彻底注销当前微信账号并清空所有授权凭证、公众号绑定、小程序任务开关、执行日志及推送绑定记录。
+            </div>
+            <button class="btn btn-danger-ghost btn-sm btn-block" type="button" onclick="openDeleteModal()">🗑️ 注销并彻底删除我的账号与全部记录</button>
           </div>
         </div>
       `;
@@ -623,7 +934,7 @@
           return;
         }
         renderPage(resp);
-        await loadWxPusherStatus(true);
+        await Promise.all([loadMyScripts(true), loadWxPusherStatus(true)]);
       } catch (e) {
         stopWxPusherTimers();
         $('pageWrap').innerHTML = `
@@ -644,7 +955,7 @@
       try {
         const resp = await api('POST', '/api/my/refresh');
         renderPage(resp);
-        await loadWxPusherStatus(true);
+        await Promise.all([loadMyScripts(true), loadWxPusherStatus(true)]);
         const st = (resp.account && resp.account.status) || '';
         const stOk = st === 'alive' || st === 'session_only';
         showToast(stOk ? '✅ 微信授权状态正常' : '⚠️ 微信授权已失效，请重新扫码', !stOk);
@@ -963,6 +1274,411 @@
         if (btn) { btn.disabled = false; btn.textContent = '📨 发送测试通知'; }
       }
     }
+
+    // ── 微信公众号「3DS电影」门禁与 9 项微信小程序定时任务选择（无手动运行） ──
+    function formatDateYMD(ts) {
+      if (!ts || ts <= 0) return '—';
+      const d = new Date(ts * 1000);
+      const p = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    }
+
+    function gzhDaysRemaining(expireAt) {
+      if (!expireAt || expireAt <= 0) return null;
+      const diff = expireAt - Math.floor(Date.now() / 1000);
+      if (diff <= 0) return 0;
+      return Math.max(1, Math.ceil(diff / 86400));
+    }
+
+    function updateTopGzhBadge(data) {
+      const el = $('summaryGzhBadge');
+      if (!el || !data) return;
+      const gzhName = data.gzh_name || '3DS电影';
+      if (data.gzh_bound) {
+        const left = gzhDaysRemaining(data.gzh_expire_at);
+        const suffix = left !== null ? `（剩 ${left} 天）` : (data.gzh_realtime_proxy ? '（长期有效）' : '');
+        el.innerHTML = `<span class="tag-pill tag-ok">✅ 已关注「${escapeHTML(gzhName)}」${suffix}</span>`;
+      } else if (data.gzh_unsubscribed) {
+        el.innerHTML = `<span class="tag-pill tag-warn">🚫 已取关·重新关注即恢复</span>`;
+      } else if (data.gzh_expired) {
+        el.innerHTML = `<span class="tag-pill tag-warn">⏳ 已到期·请发「yyb 续期」</span>`;
+      } else {
+        el.innerHTML = `<span class="tag-pill tag-warn">🔒 未验证关注</span>`;
+      }
+    }
+
+    function stopGzhPolling() {
+      if (_gzhPollTimer) { clearInterval(_gzhPollTimer); _gzhPollTimer = null; }
+    }
+
+    function startGzhPolling() {
+      stopGzhPolling();
+      _gzhPollTimer = setInterval(async () => {
+        if (document.hidden) return;
+        try {
+          const st = await api('GET', '/api/wx/bind-status');
+          if (st && st.bound) {
+            stopGzhPolling();
+            showToast('🎉 公众号验证已生效，全部小程序任务已解锁！');
+            await loadMyScripts(true);
+          }
+        } catch {}
+      }, 5000);
+    }
+
+    async function loadMyScripts(syncDraft) {
+      const box = $('scriptsSectionBody');
+      if (!box) return;
+      try {
+        const data = await api('GET', '/api/my/scripts');
+        _scriptsData = data;
+        if (syncDraft) {
+          _scriptDraft = {};
+          (data.scripts || []).forEach(s => { _scriptDraft[s.key] = Boolean(s.enabled); });
+        }
+        renderScriptsSection(data);
+        if (data.gzh_bound) {
+          stopGzhPolling();
+        } else if ((data.bind_code || data.gzh_expired || data.gzh_unsubscribed) && !_gzhPollTimer) {
+          startGzhPolling();
+        }
+      } catch (e) {
+        box.innerHTML = `<div style="color:#dc2626;font-size:13px">加载小程序任务配置失败：${escapeHTML(e.message || '网络错误')}</div>`;
+      }
+    }
+
+    async function requestGzhBindCode() {
+      const btn = $('genGzhCodeBtn');
+      if (btn) { btn.disabled = true; btn.textContent = '正在生成…'; }
+      try {
+        const res = await api('POST', '/api/wx/bind-code');
+        if (res.bound) {
+          showToast('🎉 公众号已完成绑定！');
+          await loadMyScripts(true);
+          return;
+        }
+        if (_scriptsData) {
+          _scriptsData.bind_code = res.bind_code || '';
+          renderScriptsSection(_scriptsData);
+        } else {
+          await loadMyScripts(true);
+        }
+        startGzhPolling();
+        showToast('绑定码已生成（30分钟内有效）');
+      } catch (e) {
+        showToast('生成绑定码失败：' + (e.message || '网络错误'), true);
+        if (btn) { btn.disabled = false; btn.textContent = '🔑 获取 6 位绑定码'; }
+      }
+    }
+
+    function onScriptSwitchChange(key, checked) {
+      _scriptDraft[key] = Boolean(checked);
+      const itemEl = document.querySelector(`[data-script-row="${key}"]`);
+      if (itemEl) {
+        itemEl.classList.toggle('checked', Boolean(checked));
+      }
+      updateSelectedScriptsCounter();
+    }
+
+    function selectAllScripts(val) {
+      if (!_scriptsData || !_scriptsData.gzh_bound) return;
+      (_scriptsData.scripts || []).forEach(s => {
+        if (s.global_disabled) return;
+        _scriptDraft[s.key] = Boolean(val);
+      });
+      renderScriptsSection(_scriptsData);
+    }
+
+    function updateSelectedScriptsCounter() {
+      const badge = $('scriptsHeadBadge');
+      if (!badge || !_scriptsData) return;
+      if (!_scriptsData.gzh_bound) {
+        badge.innerHTML = _scriptsData.gzh_unsubscribed
+          ? '<span class="tag-pill tag-warn">🚫 已取关暂停</span>'
+          : _scriptsData.gzh_expired
+          ? '<span class="tag-pill tag-warn">⏳ 已到期暂停</span>'
+          : '<span class="tag-pill tag-warn">🔒 待关注解锁</span>';
+        return;
+      }
+      const cnt = Object.values(_scriptDraft).filter(Boolean).length;
+      badge.innerHTML = `<span class="tag-pill tag-ok">已选 ${cnt} / ${(_scriptsData.scripts || []).length} 项</span>`;
+    }
+
+    async function saveMyScripts() {
+      const btn = $('saveScriptsBtn');
+      if (btn) { btn.disabled = true; btn.textContent = '正在保存…'; }
+      try {
+        const res = await api('PUT', '/api/my/scripts', { prefs: _scriptDraft });
+        showToast(`✅ 已保存（已勾选 ${res.enabled_count ?? 0} 项定时任务）`);
+        await loadMyScripts(true);
+      } catch (e) {
+        showToast('保存失败：' + (e.message || '请先关注公众号'), true);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '💾 保存任务选择'; }
+      }
+    }
+
+    function renderScriptsSection(data) {
+      const box = $('scriptsSectionBody');
+      if (!box) return;
+      const gzhName = data.gzh_name || '3DS电影';
+      const gzhLink = data.gzh_link || '/static/gzh.png';
+      const bound = Boolean(data.gzh_bound);
+      const expired = Boolean(data.gzh_expired);
+      const unsubscribed = Boolean(data.gzh_unsubscribed);
+      const realtimeProxy = Boolean(data.gzh_realtime_proxy);
+      const ttlDays = Number(data.gzh_ttl_days || 0);
+      const expireAt = Number(data.gzh_expire_at || 0);
+      const daysLeft = gzhDaysRemaining(expireAt);
+      const scripts = data.scripts || [];
+      const savedCnt = scripts.filter(s => Boolean(s.enabled)).length;
+
+      updateTopGzhBadge(data);
+      updateSelectedScriptsCounter();
+
+      let topBanner = '';
+      if (!bound && unsubscribed) {
+        const code = data.bind_code || '';
+        const cmdText = code ? `yyb 绑定 ${code}` : '';
+        topBanner = `
+          <div class="gzh-unlock-box" style="background:#fef2f2;border-color:#fecaca">
+            <div style="font-size:14px;font-weight:700;color:#991b1b;margin-bottom:6px">
+              🚫 检测到您已取消关注「${escapeHTML(gzhName)}」，定时任务已暂停（原勾选的 ${savedCnt} 项已保留）
+            </div>
+            <div style="font-size:12.5px;color:#7f1d1d;line-height:1.65">
+              您<strong>无需重新生成或发送绑定码</strong>！只需微信扫描下方二维码重新关注「<strong>${escapeHTML(gzhName)}</strong>」公众号，系统将在数秒内自动为您恢复全部已选定时任务。
+            </div>
+            <div class="gzh-qr-wrap">
+              <img class="gzh-qr-img" src="${escapeHTML(gzhLink)}" alt="${escapeHTML(gzhName)} 公众号二维码">
+              <div class="gzh-cmd-box">
+                <button class="btn btn-blue btn-sm" type="button" onclick="loadMyScripts(true)">🔄 我已重新关注，刷新状态</button>
+                <div style="font-size:11.5px;color:#991b1b">正在自动检测关注状态，重新关注后自动恢复解锁…</div>
+              </div>
+            </div>
+            <details class="manual-uid-details" style="margin-top:10px">
+              <summary style="color:#991b1b">更换了微信号？点此用 6 位绑定码重新绑定</summary>
+              <div style="margin-top:8px">
+                ${code
+                  ? `<div class="bind-code-pill">指令：${escapeHTML(cmdText)}</div>
+                     <button class="btn btn-ghost btn-sm" style="margin-top:6px" type="button" onclick="copyText('${escapeHTML(cmdText)}', '✅ 绑定指令已复制')">📋 复制绑定指令</button>`
+                  : `<button class="btn btn-ghost btn-sm" id="genGzhCodeBtn" type="button" onclick="requestGzhBindCode()">🔑 重新生成 6 位绑定码</button>`
+                }
+              </div>
+            </details>
+          </div>
+        `;
+      } else if (!bound && expired) {
+        const code = data.bind_code || '';
+        const cmdText = code ? `yyb 绑定 ${code}` : '';
+        topBanner = `
+          <div class="gzh-unlock-box" style="background:#fffbeb;border-color:#fde68a">
+            <div style="font-size:14px;font-weight:700;color:#92400e;margin-bottom:6px">
+              ⏳「${escapeHTML(gzhName)}」公众号验证已到期，定时任务已暂停（原勾选的 ${savedCnt} 项已保留）
+            </div>
+            <div style="font-size:12.5px;color:#78350f;line-height:1.65">
+              为确保持续关注，验证每 <strong>${ttlDays} 天</strong> 需复验一次。您<strong>无需重新生成绑定码</strong>，只需打开微信进入「<strong>${escapeHTML(gzhName)}</strong>」公众号发送以下指令即可秒续 ${ttlDays} 天并立即恢复运行：
+            </div>
+            <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px">
+              <div class="bind-code-pill" style="background:#ffffff;border-color:#fcd34d;color:#b45309">续期指令：yyb 续期</div>
+              <div class="action-row">
+                <button class="btn btn-blue btn-sm" type="button" onclick="copyText('yyb 续期', '✅ 已复制「yyb 续期」，请粘贴发送给「${escapeHTML(gzhName)}」公众号')">📋 复制「yyb 续期」</button>
+                <button class="btn btn-ghost btn-sm" type="button" onclick="loadMyScripts(true)">🔄 我已发送，刷新状态</button>
+              </div>
+              <div style="font-size:11.5px;color:#92400e">正在自动检测续期状态，发送后几秒内本页将自动恢复…</div>
+            </div>
+            <details class="manual-uid-details" style="margin-top:10px">
+              <summary style="color:#92400e">更换了微信号？点此重新扫码绑定（6位绑定码）</summary>
+              <div class="gzh-qr-wrap">
+                <img class="gzh-qr-img" src="${escapeHTML(gzhLink)}" alt="${escapeHTML(gzhName)} 公众号二维码">
+                <div class="gzh-cmd-box">
+                  ${code
+                    ? `<div class="bind-code-pill">指令：${escapeHTML(cmdText)}</div>
+                       <button class="btn btn-blue btn-sm" type="button" onclick="copyText('${escapeHTML(cmdText)}', '✅ 绑定指令已复制')">📋 复制绑定指令</button>`
+                    : `<button class="btn btn-ghost btn-sm" id="genGzhCodeBtn" type="button" onclick="requestGzhBindCode()">🔑 重新生成 6 位绑定码</button>`
+                  }
+                </div>
+              </div>
+            </details>
+          </div>
+        `;
+      } else if (!bound) {
+        const code = data.bind_code || '';
+        const cmdText = code ? `yyb 绑定 ${code}` : '';
+        const ttlNotice = ttlDays > 0
+          ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#eff6ff;border:1px solid #dbeafe;font-size:12px;color:#1e40af;line-height:1.55">
+               📅 <strong>周期复验说明：</strong>因微信订阅号接口限制，为确保持续关注，验证有效期为 <strong>${ttlDays} 天</strong>。到期前 3 天 WxPusher 会自动提醒；后续续期<strong>无需再打开网页或重新抄码</strong>，只需在「${escapeHTML(gzhName)}」公众号发送 <code>yyb 续期</code> 即可一键延长 ${ttlDays} 天（已选任务配置永久保留，不会丢失）。
+             </div>`
+          : (realtimeProxy
+            ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;font-size:12px;color:#065f46;line-height:1.55">
+                 🛡️ <strong>一次绑定·长期有效：</strong>完成绑定后，只要保持关注「${escapeHTML(gzhName)}」公众号即永久免复验、零打扰；若取消关注则自动暂停任务并保留您的勾选配置，重新关注即可自动恢复。
+               </div>`
+            : '');
+        topBanner = `
+          <div class="gzh-unlock-box">
+            <div style="font-size:14px;font-weight:700;color:#111827;margin-bottom:6px">
+              🔒 先关注「${escapeHTML(gzhName)}」微信公众号即可免费解锁以下 9 项定时任务
+            </div>
+            <div style="font-size:12.5px;color:#475569;line-height:1.65">
+              1. 微信扫描下方二维码关注「<strong>${escapeHTML(gzhName)}</strong>」公众号；<br>
+              2. 点击生成 6 位绑定码，并在公众号对话窗口发送指令：<code style="background:#e2e8f0;padding:1px 5px;border-radius:4px">yyb 绑定 绑定码</code>；<br>
+              3. 收到绑定成功回复后，本页将自动解锁任务开关（由后台按定时执行，无需手动操作）。
+            </div>
+            ${ttlNotice}
+            <div class="gzh-qr-wrap">
+              <img class="gzh-qr-img" src="${escapeHTML(gzhLink)}" alt="${escapeHTML(gzhName)} 公众号二维码">
+              <div class="gzh-cmd-box">
+                ${code
+                  ? `<div class="bind-code-pill">指令：${escapeHTML(cmdText)}</div>
+                     <div class="action-row">
+                       <button class="btn btn-blue btn-sm" type="button" onclick="copyText('${escapeHTML(cmdText)}', '✅ 绑定指令已复制，请粘贴发送给「${escapeHTML(gzhName)}」')">📋 复制绑定指令</button>
+                       <button class="btn btn-ghost btn-sm" type="button" onclick="loadMyScripts(true)">🔄 我已发送，刷新状态</button>
+                     </div>
+                     <div style="font-size:11.5px;color:#64748b">正在自动检测绑定状态（绑定码 30 分钟内有效）…</div>`
+                  : `<button class="btn btn-blue btn-sm" id="genGzhCodeBtn" type="button" onclick="requestGzhBindCode()">🔑 获取 6 位绑定码</button>
+                     <div style="font-size:11.5px;color:#64748b">点击生成后在「${escapeHTML(gzhName)}」公众号发送即可解锁</div>`
+                }
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        const wxpTip = data.wxpusher_bound
+          ? `✅ 结果汇总将通过 <strong>WxPusher</strong> 推送给您（${escapeHTML(data.summary_schedule || '每日定时汇总')}）。`
+          : `⚠️ 您尚未绑定下方 <strong>WxPusher</strong>，建议先完成绑定以便接收定时任务结果汇总与到期续期提醒（${escapeHTML(data.summary_schedule || '每日定时汇总')}）。`;
+        let ttlLine = '';
+        if (ttlDays > 0 && expireAt > 0) {
+          const expDate = formatDateYMD(expireAt);
+          if (daysLeft !== null && daysLeft <= 7) {
+            ttlLine = `
+              <div style="margin-top:8px;padding:9px 11px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:12px;line-height:1.55">
+                ⏰ <strong>验证将于 ${escapeHTML(expDate)} 到期（仅剩 ${daysLeft} 天）</strong>：无需重开网页拿码，在「${escapeHTML(gzhName)}」公众号发送 <code>yyb 续期</code> 即可立刻延长 ${ttlDays} 天！
+                <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">
+                  <button class="mini-btn" style="margin-left:0;background:#ffffff;border-color:#fcd34d;color:#b45309;font-weight:600" type="button" onclick="copyText('yyb 续期', '✅ 已复制「yyb 续期」')">📋 复制「yyb 续期」</button>
+                  <button class="mini-btn" style="margin-left:0;background:#ffffff" type="button" onclick="loadMyScripts(true)">🔄 刷新有效期</button>
+                </div>
+              </div>`;
+          } else {
+            ttlLine = `<div style="margin-top:6px;font-size:12px;color:#047857">📅 当前验证有效期至 <strong>${escapeHTML(expDate)}</strong>（剩余 ${daysLeft} 天）· 每 ${ttlDays} 天在「${escapeHTML(gzhName)}」发一句 <code>yyb 续期</code> 即可免码续期（到期前 3 天自动提醒，已选任务永不丢失）。</div>`;
+          }
+        } else if (realtimeProxy) {
+          ttlLine = `<div style="margin-top:6px;font-size:12px;color:#047857">🛡️ <strong>实时关注守护中</strong> · 保持关注「${escapeHTML(gzhName)}」期间长期有效，无需任何重复验证操作。</div>`;
+        }
+        const runnerTip = !data.runner_configured
+          ? `<div style="margin-top:6px;color:#b45309;font-size:12px">⚠️ 管理员尚未配置脚本执行器（AUTORPOST_URL），您可先完成勾选保存。</div>`
+          : '';
+        topBanner = `
+          <div class="wxp-bound-box" style="margin-bottom:14px">
+            <div style="font-size:14px;font-weight:700;margin-bottom:4px">
+              ✅ 已通过「${escapeHTML(gzhName)}」公众号关注验证 · 定时任务已解锁
+            </div>
+            <div style="font-size:12.5px;line-height:1.6">
+              勾选您需要的脚本并点击保存，系统将完全按后台定时自动运行（不支持手动触发）。<br>${wxpTip}
+            </div>
+            ${ttlLine}
+            ${runnerTip}
+          </div>
+        `;
+      }
+
+      const listHtml = scripts.map(s => {
+        const checked = Boolean(_scriptDraft[s.key]);
+        const disabled = !bound || Boolean(s.global_disabled);
+        const rowCls = 'script-item' + (checked && bound ? ' checked' : '') + (disabled ? ' locked' : '');
+        const phoneTag = s.requires_phone ? '<span class="script-phone-tag">📱 首次需授权手机号</span>' : '';
+        const maintTag = s.global_disabled ? '<span class="tag-pill tag-muted" style="font-size:11px">管理员暂停</span>' : '';
+        let lastRunHtml = '';
+        if (s.last_run && s.last_run.finished_at) {
+          const ok = s.last_run.status === 'ok';
+          lastRunHtml = `
+            <div class="script-lastrun ${ok ? 'ok' : 'error'}">
+              <strong>${ok ? '✅ 最近定时' : '❌ 最近异常'}（${formatTime(s.last_run.finished_at)}）：</strong>
+              ${escapeHTML(s.last_run.summary || (ok ? '执行完成' : '执行失败'))}
+            </div>`;
+        }
+        return `
+          <div class="${rowCls}" data-script-row="${escapeHTML(s.key)}">
+            <div class="script-info">
+              <div class="script-title-row">
+                <span class="script-name">${escapeHTML(s.name)}</span>
+                <span class="script-cron">⏰ ${escapeHTML(s.cron_desc)}</span>
+                ${phoneTag}
+                ${maintTag}
+              </div>
+              <div class="script-desc">${escapeHTML(s.description)}</div>
+              ${lastRunHtml}
+            </div>
+            <label class="switch-wrap" title="${disabled ? (s.global_disabled ? '管理员已暂停该脚本' : '请先关注公众号解锁') : '开关此定时脚本'}">
+              <input type="checkbox" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''} onchange="onScriptSwitchChange('${escapeHTML(s.key)}', this.checked)">
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+        `;
+      }).join('');
+
+      const footerHtml = bound
+        ? `
+          <div class="script-toolbar">
+            <button class="btn btn-blue btn-sm" id="saveScriptsBtn" type="button" onclick="saveMyScripts()" style="flex:1">💾 保存任务选择</button>
+            <button class="btn btn-ghost btn-sm" type="button" onclick="selectAllScripts(true)">全选</button>
+            <button class="btn btn-ghost btn-sm" type="button" onclick="selectAllScripts(false)">清空</button>
+          </div>
+        `
+        : '';
+
+      box.innerHTML = `${topBanner}<div class="script-list">${listHtml}</div>${footerHtml}`;
+    }
+
+    // ── 自助注销账号（防误触二次确认） ──
+    function openDeleteModal() {
+      const modal = $('deleteAccModal');
+      const chk = $('delAckCheck');
+      const inp = $('delConfirmInput');
+      const btn = $('delSubmitBtn');
+      if (chk) chk.checked = false;
+      if (inp) inp.value = '';
+      if (btn) { btn.disabled = true; btn.textContent = '🗑️ 永久删除我的账号'; }
+      if (modal) modal.classList.add('show');
+    }
+
+    function closeDeleteModal() {
+      const modal = $('deleteAccModal');
+      if (modal) modal.classList.remove('show');
+    }
+
+    function updateDeleteSubmitState() {
+      const chk = $('delAckCheck');
+      const inp = $('delConfirmInput');
+      const btn = $('delSubmitBtn');
+      if (!btn) return;
+      const phrase = (inp ? inp.value : '').trim();
+      const phraseOK = phrase === '确认删除' || phrase === '确认注销' || phrase.toUpperCase() === 'DELETE';
+      btn.disabled = !(chk && chk.checked && phraseOK);
+    }
+
+    async function submitSelfDelete() {
+      const inp = $('delConfirmInput');
+      const btn = $('delSubmitBtn');
+      const phrase = (inp ? inp.value : '').trim();
+      if (!phrase) return;
+      if (btn) { btn.disabled = true; btn.textContent = '正在彻底清除数据…'; }
+      try {
+        const res = await api('POST', '/api/my/delete', { confirm: phrase });
+        stopWxPusherTimers();
+        closeDeleteModal();
+        showToast('✅ 账号及全部关联记录已彻底删除');
+        setTimeout(() => {
+          location.href = (res && res.redirect) ? res.redirect : '/scan';
+        }, 900);
+      } catch (e) {
+        showToast('注销失败：' + (e.message || '请稍后重试'), true);
+        if (btn) { btn.textContent = '🗑️ 永久删除我的账号'; }
+        updateDeleteSubmitState();
+      }
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeDeleteModal();
+    });
 
     window.addEventListener('beforeunload', stopWxPusherTimers);
     loadMyStatus();
