@@ -574,6 +574,7 @@ func (a *App) Handler() http.Handler {
 	userGroup.Any("/api/my/jd-check", gin.WrapF(a.handleMyJdCheck))
 	userGroup.Any("/api/my/jd-cookie", gin.WrapF(a.handleMyJdCookie))
 	userGroup.Any("/api/my/scripts", gin.WrapF(a.handleMyScripts))
+	userGroup.Any("/api/my/delete", gin.WrapF(a.handleMyDelete))
 	userGroup.Any("/api/my/wxpusher/status", gin.WrapF(a.handleMyWxPusherStatus))
 	userGroup.Any("/api/my/wxpusher/qrcode", gin.WrapF(a.handleMyWxPusherQRCode))
 	userGroup.Any("/api/my/wxpusher/bind", gin.WrapF(a.handleMyWxPusherBind))
@@ -2181,6 +2182,66 @@ func (a *App) handleAdminAccounts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+func (a *App) purgeAccountCompletely(ctx context.Context, acc *store.WechatAccount) error {
+	if acc == nil {
+		return nil
+	}
+	if err := a.db.DeleteAccount(ctx, acc.ID); err != nil {
+		return err
+	}
+	if a.pool != nil {
+		_ = a.pool.Invalidate(ctx, acc.ID, a.cfg.TCPProxy)
+	}
+	a.clearRejectedAccountDevice(acc.ID)
+	a.stopAccountSubscription(acc)
+	a.mu.Lock()
+	delete(a.ualFailUntil, acc.ID)
+	delete(a.wxpSessions, acc.ID)
+	delete(a.wxpLastTest, acc.ID)
+	a.mu.Unlock()
+	a.purgeRemoteRunnerAccountAsync(acc.OpenID)
+	return nil
+}
+
+// POST /api/my/delete  (requires valid yyb_user session cookie + explicit confirmation phrase)
+// Allows a user to permanently erase ONLY their own account and all associated records.
+func (a *App) handleMyDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	acc, ok := a.getSessionAccount(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Confirm string `json:"confirm"`
+	}
+	if err := decodeOptionalJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "无效的请求体")
+		return
+	}
+	phrase := strings.TrimSpace(body.Confirm)
+	if phrase != "确认删除" && phrase != "确认注销" && !strings.EqualFold(phrase, "DELETE") {
+		writeError(w, http.StatusBadRequest, "请准确输入「确认删除」以完成二次确认")
+		return
+	}
+	if err := a.purgeAccountCompletely(r.Context(), acc); err != nil {
+		writeError(w, http.StatusInternalServerError, "注销删除账号失败："+err.Error())
+		return
+	}
+	// Clear the user's browser session cookie immediately (preserve admin cookie if an admin happened to test /my).
+	c := sessionCookie(r, "yyb_user", "", time.Now())
+	c.MaxAge = -1
+	http.SetCookie(w, c)
+	log.Printf("[account] user self-deleted account id=%d openid=%s", acc.ID, store.MaskWxPusherUID(acc.OpenID))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"deleted":  true,
+		"redirect": "/scan",
+		"message":  "账号及全部关联记录已彻底删除",
+	})
+}
+
 func (a *App) handleAdminDelete(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost && r.Method != http.MethodDelete {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -2205,12 +2266,10 @@ func (a *App) handleAdminDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "account not found: "+body.Ref)
 		return
 	}
-	if err := a.db.DeleteAccount(r.Context(), acc.ID); err != nil {
+	if err := a.purgeAccountCompletely(r.Context(), acc); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	a.clearRejectedAccountDevice(acc.ID)
-	a.stopAccountSubscription(acc)
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": acc.ID, "openid": acc.OpenID})
 }
 
