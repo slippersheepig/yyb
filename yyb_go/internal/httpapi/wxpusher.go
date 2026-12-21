@@ -611,11 +611,13 @@ func (a *App) notifyAccountRescanAsync(acc *store.WechatAccount) {
 // ── HTTP Handlers ──────────────────────────────────────────────────────
 
 func (a *App) buildWxPusherStatusPayload(ctx context.Context, acc *store.WechatAccount, ensureQR bool) map[string]any {
+	_, _, summaryLabel := parseSummarySchedule(a.cfg.ScriptSummaryTimes)
 	out := map[string]any{
-		"configured":   a.wxPusherConfigured(),
-		"app_name":     a.wxPusherAppName(),
-		"download_url": wxPusherDownloadURL,
-		"bound":        false,
+		"configured":       a.wxPusherConfigured(),
+		"app_name":         a.wxPusherAppName(),
+		"download_url":     wxPusherDownloadURL,
+		"bound":            false,
+		"summary_schedule": summaryLabel,
 	}
 	binding, err := a.db.GetWxPusherBinding(ctx, acc.ID)
 	if err == nil && binding != nil && binding.WxPusherUID != "" {
