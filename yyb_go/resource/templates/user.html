@@ -160,17 +160,18 @@
     }
     .quick-metrics {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: 0.72fr 1.08fr 1.05fr 1.25fr;
       border-top: 1px solid var(--border);
       background: var(--card);
       transition: background-color 0.25s ease, border-color 0.25s ease;
     }
     .qm-item {
-      padding: 13px 18px;
+      padding: 12px 16px;
       border-right: 1px solid var(--border-subtle);
       display: flex;
       flex-direction: column;
-      gap: 5px;
+      justify-content: center;
+      gap: 6px;
       min-width: 0;
     }
     .qm-item:last-child { border-right: none; }
@@ -178,6 +179,7 @@
       font-size: 11.5px;
       color: var(--muted);
       font-weight: 600;
+      letter-spacing: 0.2px;
     }
     .qm-val {
       font-size: 13px;
@@ -186,7 +188,7 @@
       display: flex;
       align-items: center;
       flex-wrap: wrap;
-      gap: 4px;
+      gap: 6px;
     }
     .card {
       background: var(--card);
@@ -244,21 +246,30 @@
       flex-shrink: 0;
     }
     .chip-btn {
-      background: rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.16);
       color: #ffffff;
-      border: 1px solid rgba(255, 255, 255, 0.28);
+      border: 1px solid rgba(255, 255, 255, 0.26);
       padding: 7px 13px;
       border-radius: 9px;
       font-size: 12.5px;
       font-weight: 600;
       cursor: pointer;
       text-decoration: none;
-      text-align: center;
-      transition: background 0.2s;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: background 0.2s, border-color 0.2s;
       white-space: nowrap;
     }
-    .chip-btn:hover { background: rgba(255, 255, 255, 0.28); }
+    .chip-btn:hover { background: rgba(255, 255, 255, 0.26); border-color: rgba(255, 255, 255, 0.4); }
     .chip-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .ico {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+      vertical-align: -2px;
+    }
 
     .status-badge {
       display: inline-flex;
@@ -318,9 +329,9 @@
       justify-content: space-between;
       align-items: center;
       gap: 12px;
-      padding: 10px 0;
+      padding: 8.5px 0;
       border-bottom: 1px solid var(--border-subtle);
-      font-size: 13.5px;
+      font-size: 13px;
     }
     .info-row:last-child { border-bottom: none; }
     .info-row .label { color: var(--muted); flex-shrink: 0; }
@@ -329,6 +340,17 @@
       color: var(--ink);
       text-align: right;
       word-break: break-all;
+      display: inline-flex;
+      align-items: center;
+      justify-content: flex-end;
+      min-width: 0;
+    }
+    .openid-val {
+      max-width: 188px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      display: inline-block;
     }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
     .mini-btn {
@@ -340,6 +362,7 @@
       color: var(--ink-sub);
       font-size: 11px;
       cursor: pointer;
+      flex-shrink: 0;
     }
     .mini-btn:hover { background: var(--card-hover); color: var(--ink); }
     .mini-btn.is-warn {
@@ -353,20 +376,26 @@
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      padding: 2px 9px;
+      padding: 2.5px 9px;
       border-radius: 999px;
       font-size: 12px;
       font-weight: 600;
+      white-space: nowrap;
+      line-height: 1.4;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .tag-ok { background: var(--success-soft); color: var(--success); }
+    .tag-blue { background: var(--primary-soft); color: var(--primary-ink); }
     .tag-warn { background: var(--warn-soft); color: var(--warn); }
     .tag-muted { background: var(--ghost-bg); color: var(--muted); }
 
     .btn {
-      padding: 11px 18px;
+      padding: 10px 16px;
       border: none;
       border-radius: 10px;
-      font-size: 14px;
+      font-size: 13.5px;
       font-weight: 600;
       cursor: pointer;
       text-decoration: none;
@@ -374,21 +403,34 @@
       align-items: center;
       justify-content: center;
       gap: 6px;
-      transition: opacity 0.2s, background 0.2s, border-color 0.2s;
+      white-space: nowrap;
+      transition: opacity 0.2s, background 0.2s, border-color 0.2s, box-shadow 0.2s;
     }
     .btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .btn-block { width: 100%; }
-    .btn-jd { background: linear-gradient(135deg, #e1251b 0%, #c81623 100%); color: #ffffff; }
-    .btn-jd:hover { opacity: 0.92; }
-    .btn-green { background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #ffffff; }
-    .btn-green:hover { opacity: 0.92; }
-    .btn-blue { background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); color: #ffffff; }
-    .btn-blue:hover { opacity: 0.92; }
+    .btn-jd {
+      background: linear-gradient(135deg, #e1251b 0%, #c81623 100%);
+      color: #ffffff;
+      box-shadow: 0 3px 10px rgba(225, 37, 27, 0.22);
+    }
+    .btn-jd:hover { opacity: 0.93; }
+    .btn-green {
+      background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+      color: #ffffff;
+      box-shadow: 0 3px 10px rgba(16, 185, 129, 0.2);
+    }
+    .btn-green:hover { opacity: 0.93; }
+    .btn-blue {
+      background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+      color: #ffffff;
+      box-shadow: 0 3px 10px rgba(37, 99, 235, 0.22);
+    }
+    .btn-blue:hover { opacity: 0.93; }
     .btn-ghost { background: var(--ghost-bg); color: var(--ghost-ink); border: 1px solid var(--ghost-border); }
     .btn-ghost:hover { background: var(--ghost-hover); }
     .btn-danger-ghost { background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger-border); }
     .btn-danger-ghost:hover { opacity: 0.88; }
-    .btn-sm { padding: 8px 13px; font-size: 13px; border-radius: 8px; }
+    .btn-sm { padding: 8px 15px; font-size: 12.8px; border-radius: 8px; }
 
     .action-stack {
       display: flex;
@@ -400,19 +442,26 @@
       gap: 10px;
     }
     .action-row > * { flex: 1; }
+    .btn-inline-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
 
     .jd-result {
-      margin-top: 12px;
-      padding: 14px 15px;
-      border-radius: 10px;
-      font-size: 13.5px;
-      line-height: 1.6;
+      margin: 0 0 14px 0;
+      padding: 12px 14px;
+      border-radius: 11px;
+      font-size: 13px;
+      line-height: 1.55;
       display: none;
     }
     .jd-result.ok { background: var(--success-bg); border: 1px solid var(--success-border); color: var(--success-ink); }
     .jd-result.risk { background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn-ink); }
     .jd-result.error { background: var(--danger-bg); border: 1px solid var(--danger-border); color: var(--danger-ink); }
-    .jd-result .jd-title { font-weight: 700; margin-bottom: 6px; white-space: pre-line; }
+    .jd-result .jd-title { font-weight: 700; font-size: 13.5px; margin-bottom: 3px; white-space: pre-line; }
+    .jd-result .jd-title:last-child { margin-bottom: 0; }
     .jd-result .jd-link-btn {
       display: block;
       margin-top: 10px;
@@ -439,26 +488,26 @@
       background: var(--card-soft);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 14px 16px;
-      margin-bottom: 14px;
-      font-size: 13px;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+      font-size: 12.5px;
       color: var(--ink-sub);
-      line-height: 1.65;
+      line-height: 1.6;
     }
     .wxp-steps strong { color: var(--ink); }
     .wxp-steps ol { padding-left: 18px; margin-top: 6px; }
     .wxp-steps li { margin-bottom: 4px; }
     .wxp-qr-box {
       text-align: center;
-      padding: 18px 14px;
+      padding: 16px 14px;
       border: 1px dashed var(--border-strong);
       border-radius: 12px;
       background: var(--card-soft);
       margin-bottom: 12px;
     }
     .wxp-qr-img {
-      width: 176px;
-      height: 176px;
+      width: 170px;
+      height: 170px;
       object-fit: contain;
       border-radius: 10px;
       border: 1px solid var(--border);
@@ -469,15 +518,15 @@
       background: var(--success-bg);
       border: 1px solid var(--success-border);
       border-radius: 12px;
-      padding: 16px;
+      padding: 14px 15px;
       color: var(--success-ink);
       margin-bottom: 12px;
     }
     .wxp-bound-sub {
-      margin-top: 8px;
-      font-size: 12.5px;
+      margin-top: 7px;
+      font-size: 12.3px;
       color: var(--success-ink-sub);
-      line-height: 1.6;
+      line-height: 1.58;
     }
     .manual-uid-details {
       margin-top: 12px;
@@ -511,27 +560,39 @@
     /* Digest Schedule Banner */
     .digest-strip {
       display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      padding: 11px 14px;
+      align-items: center;
+      gap: 9px;
+      padding: 9px 13px;
       margin-bottom: 14px;
-      border-radius: 11px;
+      border-radius: 10px;
       background: var(--primary-bg);
       border: 1px solid var(--primary-border);
       color: var(--primary-ink);
-      font-size: 12.5px;
-      line-height: 1.55;
+      font-size: 12.3px;
+      line-height: 1.5;
     }
-    .digest-strip-icon {
-      font-size: 16px;
-      line-height: 1.35;
+    .digest-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--primary-soft);
+      color: var(--primary-ink);
+      font-size: 11.5px;
+      font-weight: 700;
+      white-space: nowrap;
       flex-shrink: 0;
     }
-    .digest-strip-sub {
-      font-size: 12px;
-      color: var(--ink-sub);
-      margin-top: 2px;
-      line-height: 1.55;
+    .digest-strip-text {
+      color: var(--ink);
+      min-width: 0;
+    }
+    .digest-strip-text strong {
+      color: var(--primary-ink);
+    }
+    .digest-strip-muted {
+      color: var(--muted);
     }
 
     /* Notice Pills */
@@ -562,9 +623,9 @@
     .gzh-unlock-box {
       background: var(--card-soft);
       border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 16px;
-      margin-bottom: 14px;
+      border-radius: 13px;
+      padding: 16px 18px;
+      margin-bottom: 12px;
       color: var(--ink-sub);
     }
     .gzh-unlock-box.is-danger {
@@ -583,31 +644,103 @@
     .gzh-unlock-box.is-warn .gzh-title,
     .gzh-unlock-box.is-warn summary,
     .gzh-unlock-box.is-warn .gzh-poll-hint { color: var(--warn-ink); }
+    .gzh-split {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+    }
+    .gzh-qr-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .gzh-qr-caption {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .gzh-main-col {
+      flex: 1;
+      min-width: 0;
+    }
     .gzh-title {
       font-size: 14px;
       font-weight: 700;
       color: var(--ink);
-      margin-bottom: 6px;
+      margin-bottom: 8px;
+      line-height: 1.45;
+    }
+    .gzh-step-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--ink-sub);
+    }
+    .gzh-step-list li {
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
+    }
+    .gzh-step-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 17px;
+      height: 17px;
+      border-radius: 50%;
+      background: var(--primary-soft);
+      color: var(--primary-ink);
+      font-size: 11px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+    .gzh-cta-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 12px;
+    }
+    .gzh-foot-note {
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px dashed var(--border);
+      font-size: 12px;
+      line-height: 1.55;
+      color: var(--muted);
+    }
+    .gzh-foot-note strong {
+      color: var(--success);
+    }
+    .gzh-foot-note.is-info strong {
+      color: var(--primary-ink);
     }
     .gzh-poll-hint {
-      font-size: 11.5px;
+      font-size: 12px;
       color: var(--muted);
     }
     .gzh-qr-wrap {
       display: flex;
       gap: 14px;
       align-items: center;
-      margin-top: 12px;
+      margin-top: 10px;
       flex-wrap: wrap;
     }
     .gzh-qr-img {
-      width: 148px;
-      height: 148px;
+      width: 128px;
+      height: 128px;
       object-fit: contain;
-      border-radius: 10px;
+      border-radius: 11px;
       border: 1px solid var(--border);
-      padding: 8px;
+      padding: 7px;
       background: #ffffff;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
       flex-shrink: 0;
     }
     .gzh-cmd-box {
@@ -615,21 +748,23 @@
       min-width: 200px;
       display: flex;
       flex-direction: column;
+      align-items: flex-start;
       gap: 8px;
     }
     .bind-code-pill {
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      padding: 8px 12px;
-      border-radius: 9px;
+      padding: 6px 12px;
+      border-radius: 8px;
       background: var(--primary-bg);
       border: 1px solid var(--primary-border);
       color: var(--primary-ink);
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 15px;
+      font-size: 14px;
       font-weight: 700;
-      letter-spacing: 0.5px;
+      letter-spacing: 0.4px;
+      white-space: nowrap;
     }
     .bind-code-pill.is-warn {
       background: var(--card);
@@ -668,36 +803,42 @@
       background: var(--script-checked-bg);
     }
     .script-item.locked {
-      opacity: 0.65;
       background: var(--script-locked-bg);
     }
+    .script-item.locked .script-name { opacity: 0.88; }
+    .script-item.locked .script-desc { opacity: 0.82; }
+    .script-item.locked .script-cron { opacity: 0.8; }
     .script-info { flex: 1; min-width: 0; }
     .script-title-row {
       display: flex;
       align-items: center;
       gap: 6px;
       flex-wrap: wrap;
-      margin-bottom: 4px;
+      margin-bottom: 5px;
     }
     .script-name { font-size: 14px; font-weight: 700; color: var(--ink); }
     .script-cron {
+      display: inline-block;
       font-size: 11px;
-      padding: 1px 7px;
-      border-radius: 999px;
+      padding: 2px 7px;
+      border-radius: 6px;
       background: var(--cron-bg);
       color: var(--cron-ink);
       font-weight: 600;
+      line-height: 1.45;
     }
     .script-phone-tag {
+      display: inline-block;
       font-size: 11px;
-      padding: 1px 7px;
-      border-radius: 999px;
+      padding: 2px 7px;
+      border-radius: 6px;
       background: var(--warn-bg);
       color: var(--warn-ink);
       border: 1px solid var(--warn-border);
       font-weight: 600;
+      line-height: 1.45;
     }
-    .script-desc { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+    .script-desc { font-size: 12.4px; color: var(--muted); line-height: 1.5; }
     .script-lastrun {
       margin-top: 6px;
       padding: 6px 9px;
@@ -739,12 +880,21 @@
     }
     .switch-wrap input:checked + .switch-slider { background: var(--primary); }
     .switch-wrap input:checked + .switch-slider::before { transform: translateX(20px); }
-    .switch-wrap input:disabled + .switch-slider { opacity: 0.45; cursor: not-allowed; }
+    .switch-wrap input:disabled + .switch-slider { opacity: 0.38; cursor: not-allowed; }
     .script-toolbar {
       display: flex;
-      gap: 8px;
-      margin-top: 14px;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border-subtle);
       align-items: center;
+      flex-wrap: wrap;
+    }
+    .script-toolbar-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
       flex-wrap: wrap;
     }
 
@@ -877,9 +1027,25 @@
       body { padding: 12px 10px 30px; }
       .hero-header { padding: 18px 16px; flex-direction: column; align-items: stretch; }
       .hero-actions { justify-content: flex-start; }
+      .quick-metrics { grid-template-columns: 1fr; }
+      .qm-item {
+        border-right: none;
+        border-bottom: 1px solid var(--border-subtle);
+        flex-direction: row;
+        justify-content: space-between;
+        align-items: center;
+        padding: 10px 16px;
+      }
+      .qm-item:last-child { border-bottom: none; }
+      .qm-val { justify-content: flex-end; }
       .section-head { padding: 14px 16px 10px; }
       .section-body { padding: 12px 16px 16px; }
+      .gzh-split { flex-direction: column; align-items: flex-start; }
+      .gzh-qr-col { align-self: center; }
+      .digest-strip { align-items: flex-start; flex-direction: column; gap: 6px; }
       .script-list { grid-template-columns: 1fr; }
+      .script-toolbar { flex-direction: column; align-items: stretch; }
+      .script-toolbar-left { justify-content: space-between; }
       .action-row { flex-direction: column; }
     }
   </style>
@@ -948,11 +1114,25 @@
 
     function $(id) { return document.getElementById(id); }
 
+    const ICONS = {
+      sun: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>',
+      moon: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
+      refresh: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>',
+      qr: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3h-1M14 20h3M20 20h1"/></svg>',
+      settings: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+      shieldCheck: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>',
+      copy: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+      send: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4 20-7z"/></svg>',
+      key: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>',
+      bell: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
+      save: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>'
+    };
+
     function updateThemeBtn() {
       const btn = $('themeToggleBtn');
       if (!btn) return;
       const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-      btn.textContent = isDark ? '☀️ 浅色' : '🌙 深色';
+      btn.innerHTML = isDark ? `${ICONS.sun} 浅色` : `${ICONS.moon} 深色`;
     }
 
     function toggleTheme() {
@@ -1095,12 +1275,13 @@
       const name = acc.nickname || acc.alias || '微信用户';
       const initial = name.trim() ? name.trim().slice(0, 1) : '微';
 
-      // 协议会话与凭据状态标签
+      // 协议会话与凭据状态标签（拆分为独立不折行徽章，避免单字掉行）
       let sessionDesc = '<span class="tag-pill tag-muted">尚未建立缓存</span>';
       if (detail.session_cached) {
-        const aaTag = detail.autoauth_ready ? ' · 原生AutoAuth就绪' : '';
-        const subTag = detail.subscription_connected === true ? ' · 设备订阅在线' : '';
-        sessionDesc = `<span class="tag-pill tag-ok">已缓存${aaTag}${subTag}</span>`;
+        const sessionTags = ['<span class="tag-pill tag-ok">会话已缓存</span>'];
+        if (detail.autoauth_ready) sessionTags.push('<span class="tag-pill tag-blue">AutoAuth</span>');
+        if (detail.subscription_connected === true) sessionTags.push('<span class="tag-pill tag-ok">订阅在线</span>');
+        sessionDesc = sessionTags.join('');
       }
       let oauthDesc = '<span class="tag-pill tag-muted">无续期票据</span>';
       if (acc.status === 'expired') {
@@ -1176,10 +1357,10 @@
               </div>
             </div>
             <div class="hero-actions">
-              <button class="chip-btn" id="themeToggleBtn" type="button" onclick="toggleTheme()">🌙 深色</button>
-              <button class="chip-btn" id="checkLiveBtn" onclick="refreshMyLiveness()">🔄 检测状态</button>
-              <a class="chip-btn" href="/?ref=${encodeURIComponent(acc.openid)}&channel=${encodeURIComponent(ch)}">📷 返回重扫</a>
-              ${resp.is_admin ? '<a class="chip-btn" href="/admin">⚙️ 管理后台</a>' : ''}
+              <button class="chip-btn" id="themeToggleBtn" type="button" onclick="toggleTheme()">${ICONS.moon} 深色</button>
+              <button class="chip-btn" id="checkLiveBtn" onclick="refreshMyLiveness()">${ICONS.refresh} 检测状态</button>
+              <a class="chip-btn" href="/?ref=${encodeURIComponent(acc.openid)}&channel=${encodeURIComponent(ch)}">${ICONS.qr} 返回重扫</a>
+              ${resp.is_admin ? `<a class="chip-btn" href="/admin">${ICONS.settings} 管理后台</a>` : ''}
               <button class="chip-btn" onclick="doLogout()">退出登录</button>
             </div>
           </div>
@@ -1215,15 +1396,15 @@
               <div class="section-body">
                 ${riskBanner}
                 <div class="action-stack" style="margin-bottom:14px">
-                  <button class="btn btn-jd btn-block" id="jdBtn" onclick="runJdCheck()">📱 验证并获取京东CK</button>
-                  <button class="btn btn-green btn-block" id="copyCkBtn" onclick="copyJdCk()" style="display:none">📋 复制京东CK</button>
+                  <button class="btn btn-jd btn-block" id="jdBtn" onclick="runJdCheck()">${ICONS.shieldCheck} 验证并获取京东CK</button>
+                  <button class="btn btn-green btn-block" id="copyCkBtn" onclick="copyJdCk()" style="display:none">${ICONS.copy} 复制京东CK</button>
                 </div>
 
                 <div class="detail-grid">
                   <div class="info-row">
                     <span class="label">OpenID</span>
                     <span class="value">
-                      <span class="mono">${escapeHTML(acc.openid)}</span>
+                      <span class="mono openid-val" title="${escapeHTML(acc.openid)}">${escapeHTML(acc.openid)}</span>
                       <button class="mini-btn" onclick="copyText(_currentOpenID, '✅ OpenID 已复制')">复制</button>
                     </span>
                   </div>
@@ -1330,7 +1511,7 @@
       } catch (e) {
         showToast('检测失败：' + (e.message || '网络异常'), true);
         btn.disabled = false;
-        btn.textContent = '🔄 检测状态';
+        btn.innerHTML = `${ICONS.refresh} 检测状态`;
       }
     }
 
@@ -1370,7 +1551,7 @@
         jdChecking = false;
         if (btn) {
           btn.disabled = false;
-          btn.textContent = '📱 验证并获取京东CK';
+          btn.innerHTML = `${ICONS.shieldCheck} 验证并获取京东CK`;
         }
       }
     }
@@ -1524,7 +1705,7 @@
             <strong>💡 推荐体验优化：</strong>打开手机 <strong>WxPusher App → 我的 → 通用 → 通知点击设置</strong>，选择<strong>「原文链接」</strong>，收到二验或重扫通知时点击系统通知即可一步直达处理页面！
           </div>
           <div class="action-row">
-            <button class="btn btn-blue btn-sm" id="wxpTestBtn" onclick="sendWxPusherTest()">📨 发送测试通知</button>
+            <button class="btn btn-blue btn-sm" id="wxpTestBtn" onclick="sendWxPusherTest()">${ICONS.send} 发送测试通知</button>
             <button class="btn btn-danger-ghost btn-sm" onclick="unbindWxPusher()">解除 / 更换绑定</button>
           </div>
         `;
@@ -1575,7 +1756,7 @@
       }
 
       const scheduleTip = summarySchedule
-        ? `<div class="notice-pill info" style="margin-top:8px">📨 绑定后除了实时接收京东二验/重扫提醒，还将接收微信小程序任务日报：<strong>${escapeHTML(summarySchedule)}</strong></div>`
+        ? `<div class="notice-pill info" style="margin-top:8px">${ICONS.bell} 绑定后除了实时接收京东二验/重扫提醒，还将接收微信小程序任务日报：<strong>${escapeHTML(summarySchedule)}</strong></div>`
         : '';
 
       box.innerHTML = `
@@ -1648,7 +1829,7 @@
       } catch (e) {
         showToast('发送失败：' + (e.message || '请检查配置'), true);
       } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '📨 发送测试通知'; }
+        if (btn) { btn.disabled = false; btn.innerHTML = `${ICONS.send} 发送测试通知`; }
       }
     }
 
@@ -1744,7 +1925,7 @@
         showToast('绑定码已生成（30分钟内有效）');
       } catch (e) {
         showToast('生成绑定码失败：' + (e.message || '网络错误'), true);
-        if (btn) { btn.disabled = false; btn.textContent = '🔑 获取 6 位绑定码'; }
+        if (btn) { btn.disabled = false; btn.innerHTML = `${ICONS.key} 获取 6 位绑定码`; }
       }
     }
 
@@ -1791,7 +1972,7 @@
       } catch (e) {
         showToast('保存失败：' + (e.message || '请先关注公众号'), true);
       } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '💾 保存任务选择'; }
+        if (btn) { btn.disabled = false; btn.innerHTML = `${ICONS.save} 保存任务选择`; }
       }
     }
 
@@ -1816,12 +1997,10 @@
 
       const digestStripHtml = `
         <div class="digest-strip" id="scriptsDigestNotice">
-          <span class="digest-strip-icon">📨</span>
-          <div>
-            <strong>结果汇总通知：${escapeHTML(summarySchedule)}</strong>
-            <div class="digest-strip-sub">
-              已勾选脚本在后台按各自时间自动执行，不逐条弹窗打扰，统一合并为一条日报发往您的 WxPusher；若个别脚本在汇总时间之后运行，其结果将自动并入次日汇总。
-            </div>
+          <span class="digest-badge">${ICONS.bell} 汇总推送</span>
+          <div class="digest-strip-text">
+            <strong>${escapeHTML(summarySchedule)}</strong>
+            <span class="digest-strip-muted"> · 后台错峰运行不逐条打扰，晚于汇总时间执行的任务自动并入次日日报</span>
           </div>
         </div>
       `;
@@ -1832,29 +2011,34 @@
         const cmdText = code ? `绑定 ${code}` : '';
         topBanner = `
           <div class="gzh-unlock-box is-danger">
-            <div class="gzh-title">
-              🚫 检测到您已取消关注「${escapeHTML(gzhName)}」，定时任务已暂停（原勾选的 ${savedCnt} 项已保留）
-            </div>
-            <div style="font-size:12.5px;line-height:1.65">
-              您<strong>无需重新生成或发送绑定码</strong>！只需微信扫描下方二维码重新关注「<strong>${escapeHTML(gzhName)}</strong>」公众号，系统将在数秒内自动为您恢复全部已选定时任务。
-            </div>
-            <div class="gzh-qr-wrap">
-              <img class="gzh-qr-img" src="${escapeHTML(gzhLink)}" alt="${escapeHTML(gzhName)} 公众号二维码">
-              <div class="gzh-cmd-box">
-                <button class="btn btn-blue btn-sm" type="button" onclick="loadMyScripts(true)">🔄 我已重新关注，刷新状态</button>
-                <div class="gzh-poll-hint">正在自动检测关注状态，重新关注后自动恢复解锁…</div>
+            <div class="gzh-split">
+              <div class="gzh-qr-col">
+                <img class="gzh-qr-img" src="${escapeHTML(gzhLink)}" alt="${escapeHTML(gzhName)} 公众号二维码">
+                <span class="gzh-qr-caption">微信扫码恢复</span>
+              </div>
+              <div class="gzh-main-col">
+                <div class="gzh-title">
+                  🚫 检测到您已取消关注「${escapeHTML(gzhName)}」，定时任务已暂停（原勾选的 ${savedCnt} 项已保留）
+                </div>
+                <div style="font-size:12.5px;line-height:1.6">
+                  您<strong>无需重新生成或发送绑定码</strong>！只需微信扫描左侧二维码重新关注「<strong>${escapeHTML(gzhName)}</strong>」公众号，系统将在数秒内自动为您恢复全部已选定时任务。
+                </div>
+                <div class="gzh-cta-row">
+                  <button class="btn btn-blue btn-sm" type="button" onclick="loadMyScripts(true)">${ICONS.refresh} 我已重新关注，刷新状态</button>
+                  <span class="gzh-poll-hint">正在自动检测关注状态…</span>
+                </div>
+                <details class="manual-uid-details" style="margin-top:8px">
+                  <summary>更换了微信号？点此用 6 位绑定码重新绑定</summary>
+                  <div class="btn-inline-row" style="margin-top:8px">
+                    ${code
+                      ? `<div class="bind-code-pill">指令：${escapeHTML(cmdText)}</div>
+                         <button class="btn btn-ghost btn-sm" type="button" onclick="copyText('${escapeHTML(cmdText)}', '✅ 绑定指令已复制')">${ICONS.copy} 复制绑定指令</button>`
+                      : `<button class="btn btn-ghost btn-sm" id="genGzhCodeBtn" type="button" onclick="requestGzhBindCode()">${ICONS.key} 重新生成 6 位绑定码</button>`
+                    }
+                  </div>
+                </details>
               </div>
             </div>
-            <details class="manual-uid-details" style="margin-top:10px">
-              <summary>更换了微信号？点此用 6 位绑定码重新绑定</summary>
-              <div style="margin-top:8px">
-                ${code
-                  ? `<div class="bind-code-pill">指令：${escapeHTML(cmdText)}</div>
-                     <button class="btn btn-ghost btn-sm" style="margin-top:6px" type="button" onclick="copyText('${escapeHTML(cmdText)}', '✅ 绑定指令已复制')">📋 复制绑定指令</button>`
-                  : `<button class="btn btn-ghost btn-sm" id="genGzhCodeBtn" type="button" onclick="requestGzhBindCode()">🔑 重新生成 6 位绑定码</button>`
-                }
-              </div>
-            </details>
           </div>
         `;
       } else if (!bound && expired) {
@@ -1865,26 +2049,26 @@
             <div class="gzh-title">
               ⏳「${escapeHTML(gzhName)}」公众号验证已到期，定时任务已暂停（原勾选的 ${savedCnt} 项已保留）
             </div>
-            <div style="font-size:12.5px;line-height:1.65">
+            <div style="font-size:12.5px;line-height:1.6">
               为确保持续关注，验证每 <strong>${ttlDays} 天</strong> 需复验一次。您<strong>无需重新生成绑定码</strong>，只需打开微信进入「<strong>${escapeHTML(gzhName)}</strong>」公众号发送以下指令即可秒续 ${ttlDays} 天并立即恢复运行：
             </div>
-            <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px">
+            <div class="gzh-cta-row">
               <div class="bind-code-pill is-warn">续期指令：yyb 续期</div>
-              <div class="action-row">
-                <button class="btn btn-blue btn-sm" type="button" onclick="copyText('yyb 续期', '✅ 已复制「yyb 续期」，请粘贴发送给「${escapeHTML(gzhName)}」公众号')">📋 复制「yyb 续期」</button>
-                <button class="btn btn-ghost btn-sm" type="button" onclick="loadMyScripts(true)">🔄 我已发送，刷新状态</button>
-              </div>
-              <div class="gzh-poll-hint">正在自动检测续期状态，发送后几秒内本页将自动恢复…</div>
+              <button class="btn btn-blue btn-sm" type="button" onclick="copyText('yyb 续期', '✅ 已复制「yyb 续期」，请粘贴发送给「${escapeHTML(gzhName)}」公众号')">${ICONS.copy} 复制「yyb 续期」</button>
+              <button class="btn btn-ghost btn-sm" type="button" onclick="loadMyScripts(true)">${ICONS.refresh} 我已发送，刷新状态</button>
             </div>
+            <div class="gzh-poll-hint" style="margin-top:6px">正在自动检测续期状态，发送后几秒内本页将自动恢复…</div>
             <details class="manual-uid-details" style="margin-top:10px">
               <summary>更换了微信号？点此重新扫码绑定（6位绑定码）</summary>
               <div class="gzh-qr-wrap">
                 <img class="gzh-qr-img" src="${escapeHTML(gzhLink)}" alt="${escapeHTML(gzhName)} 公众号二维码">
                 <div class="gzh-cmd-box">
                   ${code
-                    ? `<div class="bind-code-pill">指令：${escapeHTML(cmdText)}</div>
-                       <button class="btn btn-blue btn-sm" type="button" onclick="copyText('${escapeHTML(cmdText)}', '✅ 绑定指令已复制')">📋 复制绑定指令</button>`
-                    : `<button class="btn btn-ghost btn-sm" id="genGzhCodeBtn" type="button" onclick="requestGzhBindCode()">🔑 重新生成 6 位绑定码</button>`
+                    ? `<div class="btn-inline-row">
+                         <div class="bind-code-pill">指令：${escapeHTML(cmdText)}</div>
+                         <button class="btn btn-blue btn-sm" type="button" onclick="copyText('${escapeHTML(cmdText)}', '✅ 绑定指令已复制')">${ICONS.copy} 复制绑定指令</button>
+                       </div>`
+                    : `<button class="btn btn-ghost btn-sm" id="genGzhCodeBtn" type="button" onclick="requestGzhBindCode()">${ICONS.key} 重新生成 6 位绑定码</button>`
                   }
                 </div>
               </div>
@@ -1895,45 +2079,50 @@
         const code = data.bind_code || '';
         const cmdText = code ? `绑定 ${code}` : '';
         const ttlNotice = ttlDays > 0
-          ? `<div class="notice-pill info">
-               📅 <strong>周期复验说明：</strong>因微信订阅号接口限制，为确保持续关注，验证有效期为 <strong>${ttlDays} 天</strong>。到期前 3 天 WxPusher 会自动提醒；后续续期<strong>无需再打开网页或重新抄码</strong>，只需在「${escapeHTML(gzhName)}」公众号发送 <code>yyb 续期</code> 即可一键延长 ${ttlDays} 天（已选任务配置永久保留，不会丢失）。
+          ? `<div class="gzh-foot-note is-info">
+               📅 <strong>周期复验说明：</strong>因微信订阅号接口限制，验证有效期为 <strong>${ttlDays} 天</strong>（到期前 3 天自动提醒）；后续续期无需重开网页抄码，在「${escapeHTML(gzhName)}」公众号发送 <code>yyb 续期</code> 即可一键延长 ${ttlDays} 天（已选任务永久保留）。
              </div>`
           : (realtimeProxy
-            ? `<div class="notice-pill ok">
-                 🛡️ <strong>一次绑定·长期有效：</strong>完成首次绑定后，只要保持关注「${escapeHTML(gzhName)}」公众号即永久免复验、零打扰；若取消关注则自动暂停任务并保留您的勾选配置，重新关注即可自动恢复。
+            ? `<div class="gzh-foot-note">
+                 🛡️ <strong>一次绑定·长期有效：</strong>完成首次绑定后，保持关注「${escapeHTML(gzhName)}」公众号即永久免复验、零打扰；取消关注将自动暂停并保留勾选，重新关注即自动恢复。
                </div>`
             : '');
         topBanner = `
           <div class="gzh-unlock-box">
-            <div class="gzh-title">
-              🔒 先关注「${escapeHTML(gzhName)}」微信公众号即可免费解锁以下 9 项定时任务
-            </div>
-            <div style="font-size:12.5px;line-height:1.65">
-              1. 微信扫描下方二维码关注「<strong>${escapeHTML(gzhName)}</strong>」公众号；<br>
-              2. 点击生成 6 位绑定码，并在公众号对话窗口发送：<code>绑定 6位数字</code>（用于关联当前网页账号，仅需首次操作一次）；<br>
-              3. 收到绑定成功回复后，本页将自动解锁全部任务开关（由后台按定时执行，无需手动操作）。
-            </div>
-            ${ttlNotice}
-            <div class="gzh-qr-wrap">
-              <img class="gzh-qr-img" src="${escapeHTML(gzhLink)}" alt="${escapeHTML(gzhName)} 公众号二维码">
-              <div class="gzh-cmd-box">
+            <div class="gzh-split">
+              <div class="gzh-qr-col">
+                <img class="gzh-qr-img" src="${escapeHTML(gzhLink)}" alt="${escapeHTML(gzhName)} 公众号二维码">
+                <span class="gzh-qr-caption">微信扫码关注</span>
+              </div>
+              <div class="gzh-main-col">
+                <div class="gzh-title">
+                  🔒 关注「${escapeHTML(gzhName)}」微信公众号，免费解锁以下 9 项定时任务
+                </div>
+                <ol class="gzh-step-list">
+                  <li><span class="gzh-step-num">1</span><span>微信扫描左侧二维码，关注「<strong>${escapeHTML(gzhName)}</strong>」公众号；</span></li>
+                  <li><span class="gzh-step-num">2</span><span>点击下方按钮获取绑定码，在公众号对话框发送 <code>绑定 6位数字</code>（仅首次需操作）；</span></li>
+                  <li><span class="gzh-step-num">3</span><span>收到成功回复后本页自动解锁任务开关（由后台按定时执行，不支持手动触发）。</span></li>
+                </ol>
                 ${code
-                  ? `<div class="bind-code-pill">指令：${escapeHTML(cmdText)}</div>
-                     <div class="action-row">
-                       <button class="btn btn-blue btn-sm" type="button" onclick="copyText('${escapeHTML(cmdText)}', '✅ 绑定指令已复制，请粘贴发送给「${escapeHTML(gzhName)}」')">📋 复制绑定指令</button>
-                       <button class="btn btn-ghost btn-sm" type="button" onclick="loadMyScripts(true)">🔄 我已发送，刷新状态</button>
+                  ? `<div class="gzh-cta-row">
+                       <div class="bind-code-pill">指令：${escapeHTML(cmdText)}</div>
+                       <button class="btn btn-blue btn-sm" type="button" onclick="copyText('${escapeHTML(cmdText)}', '✅ 绑定指令已复制，请粘贴发送给「${escapeHTML(gzhName)}」')">${ICONS.copy} 复制绑定指令</button>
+                       <button class="btn btn-ghost btn-sm" type="button" onclick="loadMyScripts(true)">${ICONS.refresh} 我已发送，刷新</button>
                      </div>
-                     <div class="gzh-poll-hint">正在自动检测绑定状态（绑定码 30 分钟内有效）…</div>`
-                  : `<button class="btn btn-blue btn-sm" id="genGzhCodeBtn" type="button" onclick="requestGzhBindCode()">🔑 获取 6 位绑定码</button>
-                     <div class="gzh-poll-hint">点击生成后在「${escapeHTML(gzhName)}」公众号发送即可解锁</div>`
+                     <div class="gzh-poll-hint" style="margin-top:6px">正在自动检测绑定状态（绑定码 30 分钟内有效）…</div>`
+                  : `<div class="gzh-cta-row">
+                       <button class="btn btn-blue btn-sm" id="genGzhCodeBtn" type="button" onclick="requestGzhBindCode()">${ICONS.key} 获取 6 位绑定码</button>
+                       <span class="gzh-poll-hint">生成后在「${escapeHTML(gzhName)}」公众号发送即可解锁</span>
+                     </div>`
                 }
               </div>
             </div>
+            ${ttlNotice}
           </div>
         `;
       } else {
         const wxpTip = data.wxpusher_bound
-          ? `✅ 已绑定 <strong>WxPusher</strong>，将按上方汇总时间准点接收任务日报。`
+          ? `✅ 已绑定 <strong>WxPusher</strong>，将按下方汇总时间准点接收任务日报。`
           : `⚠️ 您尚未绑定左侧 <strong>WxPusher</strong>，建议先完成绑定，否则将无法接收任务汇总日报与异常提醒。`;
         let ttlLine = '';
         if (ttlDays > 0 && expireAt > 0) {
@@ -1957,7 +2146,7 @@
           ? `<div style="margin-top:6px;color:var(--warn-ink);font-size:12px">⚠️ 管理员尚未配置脚本执行器（AUTORPOST_URL），您可先完成勾选保存。</div>`
           : '';
         topBanner = `
-          <div class="wxp-bound-box" style="margin-bottom:14px">
+          <div class="wxp-bound-box" style="margin-bottom:12px">
             <div style="font-size:14px;font-weight:700;margin-bottom:4px">
               ✅ 已通过「${escapeHTML(gzhName)}」公众号关注验证 · 定时任务已解锁
             </div>
@@ -2014,9 +2203,12 @@
       const footerHtml = bound
         ? `
           <div class="script-toolbar">
-            <button class="btn btn-blue btn-sm" id="saveScriptsBtn" type="button" onclick="saveMyScripts()" style="flex:1">💾 保存任务选择</button>
-            <button class="btn btn-ghost btn-sm" type="button" onclick="selectAllScripts(true)">全选</button>
-            <button class="btn btn-ghost btn-sm" type="button" onclick="selectAllScripts(false)">清空</button>
+            <div class="script-toolbar-left">
+              <button class="btn btn-ghost btn-sm" type="button" onclick="selectAllScripts(true)">全选</button>
+              <button class="btn btn-ghost btn-sm" type="button" onclick="selectAllScripts(false)">清空</button>
+              <span class="muted-text" style="font-size:12px">调整开关后请点击右侧保存</span>
+            </div>
+            <button class="btn btn-blue btn-sm" id="saveScriptsBtn" type="button" onclick="saveMyScripts()" style="min-width:152px">${ICONS.save} 保存任务选择</button>
           </div>
         `
         : '';
