@@ -6,18 +6,138 @@
   <title>我的账号中心 — YYB</title>
   <style>
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+    :root {
+      color-scheme: light;
+      --bg: #f3f6fb;
+      --bg-accent: radial-gradient(circle at 12% 8%, rgba(37, 99, 235, 0.08), transparent 36%),
+                   radial-gradient(circle at 88% 6%, rgba(79, 70, 229, 0.07), transparent 36%);
+      --card: #ffffff;
+      --card-soft: #f8fafc;
+      --card-hover: #f1f5f9;
+      --border: #e5e9f2;
+      --border-subtle: #f1f5f9;
+      --border-strong: #cbd5e1;
+      --ink: #111827;
+      --ink-sub: #4b5563;
+      --muted: #6b7280;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --primary-soft: rgba(37, 99, 235, 0.10);
+      --primary-bg: #eff6ff;
+      --primary-border: #bfdbfe;
+      --primary-ink: #1d4ed8;
+      --success: #059669;
+      --success-soft: rgba(16, 185, 129, 0.12);
+      --success-bg: #ecfdf5;
+      --success-border: #a7f3d0;
+      --success-ink: #065f46;
+      --success-ink-sub: #047857;
+      --warn: #d97706;
+      --warn-soft: rgba(245, 158, 11, 0.12);
+      --warn-bg: #fffbeb;
+      --warn-border: #fde68a;
+      --warn-ink: #92400e;
+      --warn-ink-sub: #78350f;
+      --danger: #dc2626;
+      --danger-soft: rgba(239, 68, 68, 0.12);
+      --danger-bg: #fef2f2;
+      --danger-border: #fecaca;
+      --danger-ink: #991b1b;
+      --danger-ink-sub: #7f1d1d;
+      --cron-bg: #eef2ff;
+      --cron-ink: #4338ca;
+      --code-bg: #e2e8f0;
+      --code-ink: #1e293b;
+      --input-bg: #ffffff;
+      --input-border: #d1d5db;
+      --ghost-bg: #f3f4f6;
+      --ghost-hover: #e5e7eb;
+      --ghost-ink: #374151;
+      --ghost-border: #e5e7eb;
+      --switch-off: #d1d5db;
+      --script-checked-bg: #f8fbff;
+      --script-checked-border: #93c5fd;
+      --script-locked-bg: #f9fafb;
+      --modal-list-bg: #fff7ed;
+      --modal-list-border: #fed7aa;
+      --modal-list-ink: #9a3412;
+      --shadow: 0 8px 28px rgba(15, 23, 42, 0.06);
+      --shadow-modal: 0 20px 50px rgba(15, 23, 42, 0.25);
+      --hero-bg: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+    }
+
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0f172a;
+      --bg-accent: radial-gradient(circle at 12% 8%, rgba(59, 130, 246, 0.14), transparent 40%),
+                   radial-gradient(circle at 88% 6%, rgba(99, 102, 241, 0.12), transparent 40%);
+      --card: #1e293b;
+      --card-soft: #162032;
+      --card-hover: #253349;
+      --border: #334155;
+      --border-subtle: #283548;
+      --border-strong: #475569;
+      --ink: #f1f5f9;
+      --ink-sub: #cbd5e1;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --primary-soft: rgba(59, 130, 246, 0.18);
+      --primary-bg: rgba(59, 130, 246, 0.14);
+      --primary-border: rgba(96, 165, 250, 0.35);
+      --primary-ink: #93c5fd;
+      --success: #10b981;
+      --success-soft: rgba(16, 185, 129, 0.18);
+      --success-bg: rgba(16, 185, 129, 0.13);
+      --success-border: rgba(52, 211, 153, 0.32);
+      --success-ink: #6ee7b7;
+      --success-ink-sub: #a7f3d0;
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.16);
+      --warn-bg: rgba(245, 158, 11, 0.13);
+      --warn-border: rgba(251, 191, 36, 0.34);
+      --warn-ink: #fcd34d;
+      --warn-ink-sub: #fde68a;
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.16);
+      --danger-bg: rgba(239, 68, 68, 0.13);
+      --danger-border: rgba(248, 113, 113, 0.34);
+      --danger-ink: #fca5a5;
+      --danger-ink-sub: #fecaca;
+      --cron-bg: rgba(99, 102, 241, 0.22);
+      --cron-ink: #c7d2fe;
+      --code-bg: #0f172a;
+      --code-ink: #e2e8f0;
+      --input-bg: #0f172a;
+      --input-border: #475569;
+      --ghost-bg: #263449;
+      --ghost-hover: #334155;
+      --ghost-ink: #e2e8f0;
+      --ghost-border: #3b4b63;
+      --switch-off: #475569;
+      --script-checked-bg: rgba(59, 130, 246, 0.12);
+      --script-checked-border: rgba(96, 165, 250, 0.45);
+      --script-locked-bg: #162032;
+      --modal-list-bg: rgba(245, 158, 11, 0.12);
+      --modal-list-border: rgba(251, 191, 36, 0.30);
+      --modal-list-ink: #fde68a;
+      --shadow: 0 10px 30px rgba(0, 0, 0, 0.32);
+      --shadow-modal: 0 24px 60px rgba(0, 0, 0, 0.55);
+      --hero-bg: linear-gradient(135deg, #1d4ed8 0%, #3730a3 100%);
+    }
+
     body {
       min-height: 100vh;
-      background-color: #f3f6fb;
-      background-image:
-        radial-gradient(circle at 12% 8%, rgba(37, 99, 235, 0.08), transparent 36%),
-        radial-gradient(circle at 88% 6%, rgba(79, 70, 229, 0.07), transparent 36%);
+      background-color: var(--bg);
+      background-image: var(--bg-accent);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-      color: #1f2937;
+      color: var(--ink);
       display: flex;
       justify-content: center;
       align-items: flex-start;
       padding: 26px 22px 48px;
+      transition: background-color 0.25s ease, color 0.25s ease;
     }
     .page-wrap {
       width: 100%;
@@ -41,12 +161,13 @@
     .quick-metrics {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      border-top: 1px solid #eef0f4;
-      background: #ffffff;
+      border-top: 1px solid var(--border);
+      background: var(--card);
+      transition: background-color 0.25s ease, border-color 0.25s ease;
     }
     .qm-item {
       padding: 13px 18px;
-      border-right: 1px solid #f1f5f9;
+      border-right: 1px solid var(--border-subtle);
       display: flex;
       flex-direction: column;
       gap: 5px;
@@ -55,27 +176,28 @@
     .qm-item:last-child { border-right: none; }
     .qm-label {
       font-size: 11.5px;
-      color: #6b7280;
+      color: var(--muted);
       font-weight: 600;
     }
     .qm-val {
       font-size: 13px;
       font-weight: 600;
-      color: #111827;
+      color: var(--ink);
       display: flex;
       align-items: center;
       flex-wrap: wrap;
       gap: 4px;
     }
     .card {
-      background: #ffffff;
+      background: var(--card);
       border-radius: 16px;
-      box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
-      border: 1px solid #eef0f4;
+      box-shadow: var(--shadow);
+      border: 1px solid var(--border);
       overflow: hidden;
+      transition: background-color 0.25s ease, border-color 0.25s ease;
     }
     .hero-header {
-      background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+      background: var(--hero-bg);
       color: #ffffff;
       padding: 24px 24px 22px;
       display: flex;
@@ -147,9 +269,9 @@
       font-size: 12px;
       font-weight: 600;
     }
-    .status-badge.alive { background: #ecfdf5; color: #059669; }
-    .status-badge.expired { background: #fef2f2; color: #dc2626; }
-    .status-badge.unknown { background: #f3f4f6; color: #6b7280; }
+    .status-badge.alive { background: var(--success-soft); color: var(--success); }
+    .status-badge.expired { background: var(--danger-soft); color: var(--danger); }
+    .status-badge.unknown { background: var(--ghost-bg); color: var(--muted); }
     .hero-header .status-badge.alive { background: rgba(16, 185, 129, 0.22); color: #ecfdf5; border: 1px solid rgba(167, 243, 208, 0.45); }
     .hero-header .status-badge.expired { background: rgba(239, 68, 68, 0.28); color: #fef2f2; border: 1px solid rgba(254, 202, 202, 0.5); }
     .hero-header .status-badge.unknown { background: rgba(255, 255, 255, 0.2); color: #ffffff; }
@@ -157,7 +279,7 @@
 
     .section-head {
       padding: 16px 22px 12px;
-      border-bottom: 1px solid #f1f5f9;
+      border-bottom: 1px solid var(--border-subtle);
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -166,12 +288,26 @@
     .section-head h2 {
       font-size: 15px;
       font-weight: 700;
-      color: #111827;
+      color: var(--ink);
       display: flex;
       align-items: center;
       gap: 7px;
     }
     .section-body { padding: 14px 22px 20px; }
+
+    .muted-text { color: var(--muted); }
+    .sub-text { color: var(--ink-sub); }
+    .danger-text { color: var(--danger); }
+    .link-primary { color: var(--primary); text-decoration: none; font-weight: 600; }
+    .link-primary:hover { text-decoration: underline; }
+    code {
+      background: var(--code-bg);
+      color: var(--code-ink);
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.92em;
+    }
 
     .detail-grid {
       display: flex;
@@ -183,14 +319,14 @@
       align-items: center;
       gap: 12px;
       padding: 10px 0;
-      border-bottom: 1px solid #f3f4f6;
+      border-bottom: 1px solid var(--border-subtle);
       font-size: 13.5px;
     }
     .info-row:last-child { border-bottom: none; }
-    .info-row .label { color: #6b7280; flex-shrink: 0; }
+    .info-row .label { color: var(--muted); flex-shrink: 0; }
     .info-row .value {
       font-weight: 600;
-      color: #111827;
+      color: var(--ink);
       text-align: right;
       word-break: break-all;
     }
@@ -199,13 +335,19 @@
       margin-left: 6px;
       padding: 2px 8px;
       border-radius: 5px;
-      border: 1px solid #d1d5db;
-      background: #f9fafb;
-      color: #374151;
+      border: 1px solid var(--border-strong);
+      background: var(--card-soft);
+      color: var(--ink-sub);
       font-size: 11px;
       cursor: pointer;
     }
-    .mini-btn:hover { background: #f3f4f6; }
+    .mini-btn:hover { background: var(--card-hover); color: var(--ink); }
+    .mini-btn.is-warn {
+      background: var(--card);
+      border-color: var(--warn-border);
+      color: var(--warn-ink);
+      font-weight: 600;
+    }
 
     .tag-pill {
       display: inline-flex;
@@ -216,9 +358,9 @@
       font-size: 12px;
       font-weight: 600;
     }
-    .tag-ok { background: #ecfdf5; color: #059669; }
-    .tag-warn { background: #fffbeb; color: #d97706; }
-    .tag-muted { background: #f3f4f6; color: #6b7280; }
+    .tag-ok { background: var(--success-soft); color: var(--success); }
+    .tag-warn { background: var(--warn-soft); color: var(--warn); }
+    .tag-muted { background: var(--ghost-bg); color: var(--muted); }
 
     .btn {
       padding: 11px 18px;
@@ -232,7 +374,7 @@
       align-items: center;
       justify-content: center;
       gap: 6px;
-      transition: opacity 0.2s, background 0.2s;
+      transition: opacity 0.2s, background 0.2s, border-color 0.2s;
     }
     .btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .btn-block { width: 100%; }
@@ -242,10 +384,10 @@
     .btn-green:hover { opacity: 0.92; }
     .btn-blue { background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); color: #ffffff; }
     .btn-blue:hover { opacity: 0.92; }
-    .btn-ghost { background: #f3f4f6; color: #374151; border: 1px solid #e5e7eb; }
-    .btn-ghost:hover { background: #e5e7eb; }
-    .btn-danger-ghost { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
-    .btn-danger-ghost:hover { background: #fee2e2; }
+    .btn-ghost { background: var(--ghost-bg); color: var(--ghost-ink); border: 1px solid var(--ghost-border); }
+    .btn-ghost:hover { background: var(--ghost-hover); }
+    .btn-danger-ghost { background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger-border); }
+    .btn-danger-ghost:hover { opacity: 0.88; }
     .btn-sm { padding: 8px 13px; font-size: 13px; border-radius: 8px; }
 
     .action-stack {
@@ -267,9 +409,9 @@
       line-height: 1.6;
       display: none;
     }
-    .jd-result.ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
-    .jd-result.risk { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
-    .jd-result.error { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+    .jd-result.ok { background: var(--success-bg); border: 1px solid var(--success-border); color: var(--success-ink); }
+    .jd-result.risk { background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn-ink); }
+    .jd-result.error { background: var(--danger-bg); border: 1px solid var(--danger-border); color: var(--danger-ink); }
     .jd-result .jd-title { font-weight: 700; margin-bottom: 6px; white-space: pre-line; }
     .jd-result .jd-link-btn {
       display: block;
@@ -287,30 +429,31 @@
       display: block;
       margin-top: 8px;
       word-break: break-all;
-      color: #2563eb;
+      color: var(--primary);
       font-size: 12px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     }
 
     /* WxPusher Binding Section */
     .wxp-steps {
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
+      background: var(--card-soft);
+      border: 1px solid var(--border);
       border-radius: 12px;
       padding: 14px 16px;
       margin-bottom: 14px;
       font-size: 13px;
-      color: #334155;
+      color: var(--ink-sub);
       line-height: 1.65;
     }
+    .wxp-steps strong { color: var(--ink); }
     .wxp-steps ol { padding-left: 18px; margin-top: 6px; }
     .wxp-steps li { margin-bottom: 4px; }
     .wxp-qr-box {
       text-align: center;
       padding: 18px 14px;
-      border: 1px dashed #cbd5e1;
+      border: 1px dashed var(--border-strong);
       border-radius: 12px;
-      background: #ffffff;
+      background: var(--card-soft);
       margin-bottom: 12px;
     }
     .wxp-qr-img {
@@ -318,27 +461,33 @@
       height: 176px;
       object-fit: contain;
       border-radius: 10px;
-      border: 1px solid #e5e7eb;
-      padding: 6px;
+      border: 1px solid var(--border);
+      padding: 8px;
       background: #ffffff;
     }
     .wxp-bound-box {
-      background: #ecfdf5;
-      border: 1px solid #a7f3d0;
+      background: var(--success-bg);
+      border: 1px solid var(--success-border);
       border-radius: 12px;
       padding: 16px;
-      color: #065f46;
+      color: var(--success-ink);
       margin-bottom: 12px;
+    }
+    .wxp-bound-sub {
+      margin-top: 8px;
+      font-size: 12.5px;
+      color: var(--success-ink-sub);
+      line-height: 1.6;
     }
     .manual-uid-details {
       margin-top: 12px;
       font-size: 12.5px;
-      color: #6b7280;
+      color: var(--muted);
     }
     .manual-uid-details summary {
       cursor: pointer;
       user-select: none;
-      color: #4b5563;
+      color: var(--ink-sub);
       font-weight: 500;
     }
     .uid-input-row {
@@ -349,20 +498,100 @@
     .uid-input {
       flex: 1;
       padding: 9px 12px;
-      border: 1px solid #d1d5db;
+      border: 1px solid var(--input-border);
       border-radius: 8px;
+      background: var(--input-bg);
+      color: var(--ink);
       font-size: 13px;
       outline: none;
     }
-    .uid-input:focus { border-color: #2563eb; }
+    .uid-input::placeholder { color: var(--muted); }
+    .uid-input:focus { border-color: var(--primary); }
+
+    /* Digest Schedule Banner */
+    .digest-strip {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 11px 14px;
+      margin-bottom: 14px;
+      border-radius: 11px;
+      background: var(--primary-bg);
+      border: 1px solid var(--primary-border);
+      color: var(--primary-ink);
+      font-size: 12.5px;
+      line-height: 1.55;
+    }
+    .digest-strip-icon {
+      font-size: 16px;
+      line-height: 1.35;
+      flex-shrink: 0;
+    }
+    .digest-strip-sub {
+      font-size: 12px;
+      color: var(--ink-sub);
+      margin-top: 2px;
+      line-height: 1.55;
+    }
+
+    /* Notice Pills */
+    .notice-pill {
+      margin-top: 8px;
+      padding: 9px 11px;
+      border-radius: 8px;
+      font-size: 12px;
+      line-height: 1.55;
+    }
+    .notice-pill.info {
+      background: var(--primary-bg);
+      border: 1px solid var(--primary-border);
+      color: var(--primary-ink);
+    }
+    .notice-pill.ok {
+      background: var(--success-bg);
+      border: 1px solid var(--success-border);
+      color: var(--success-ink);
+    }
+    .notice-pill.warn {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--warn-ink);
+    }
 
     /* MiniProgram Scripts & GZH Gate Section */
     .gzh-unlock-box {
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
+      background: var(--card-soft);
+      border: 1px solid var(--border);
       border-radius: 12px;
       padding: 16px;
       margin-bottom: 14px;
+      color: var(--ink-sub);
+    }
+    .gzh-unlock-box.is-danger {
+      background: var(--danger-bg);
+      border-color: var(--danger-border);
+      color: var(--danger-ink-sub);
+    }
+    .gzh-unlock-box.is-danger .gzh-title,
+    .gzh-unlock-box.is-danger summary,
+    .gzh-unlock-box.is-danger .gzh-poll-hint { color: var(--danger-ink); }
+    .gzh-unlock-box.is-warn {
+      background: var(--warn-bg);
+      border-color: var(--warn-border);
+      color: var(--warn-ink-sub);
+    }
+    .gzh-unlock-box.is-warn .gzh-title,
+    .gzh-unlock-box.is-warn summary,
+    .gzh-unlock-box.is-warn .gzh-poll-hint { color: var(--warn-ink); }
+    .gzh-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--ink);
+      margin-bottom: 6px;
+    }
+    .gzh-poll-hint {
+      font-size: 11.5px;
+      color: var(--muted);
     }
     .gzh-qr-wrap {
       display: flex;
@@ -376,8 +605,8 @@
       height: 148px;
       object-fit: contain;
       border-radius: 10px;
-      border: 1px solid #e5e7eb;
-      padding: 6px;
+      border: 1px solid var(--border);
+      padding: 8px;
       background: #ffffff;
       flex-shrink: 0;
     }
@@ -394,13 +623,18 @@
       gap: 8px;
       padding: 8px 12px;
       border-radius: 9px;
-      background: #eff6ff;
-      border: 1px solid #bfdbfe;
-      color: #1d4ed8;
+      background: var(--primary-bg);
+      border: 1px solid var(--primary-border);
+      color: var(--primary-ink);
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       font-size: 15px;
       font-weight: 700;
       letter-spacing: 0.5px;
+    }
+    .bind-code-pill.is-warn {
+      background: var(--card);
+      border-color: var(--warn-border);
+      color: var(--warn-ink);
     }
     .script-list {
       display: grid;
@@ -414,14 +648,14 @@
       gap: 8px;
       padding: 13px 15px;
       border-radius: 12px;
-      border: 1px solid #e5e7eb;
-      background: #ffffff;
-      transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
+      border: 1px solid var(--border);
+      background: var(--card);
+      transition: border-color 0.2s, background-color 0.2s, box-shadow 0.2s;
       height: 100%;
     }
     .script-item:hover:not(.locked) {
-      border-color: #cbd5e1;
-      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+      border-color: var(--border-strong);
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
     }
     .script-item-top {
       display: flex;
@@ -430,12 +664,12 @@
       gap: 10px;
     }
     .script-item.checked {
-      border-color: #93c5fd;
-      background: #f8fbff;
+      border-color: var(--script-checked-border);
+      background: var(--script-checked-bg);
     }
     .script-item.locked {
       opacity: 0.65;
-      background: #f9fafb;
+      background: var(--script-locked-bg);
     }
     .script-info { flex: 1; min-width: 0; }
     .script-title-row {
@@ -445,25 +679,25 @@
       flex-wrap: wrap;
       margin-bottom: 4px;
     }
-    .script-name { font-size: 14px; font-weight: 700; color: #111827; }
+    .script-name { font-size: 14px; font-weight: 700; color: var(--ink); }
     .script-cron {
       font-size: 11px;
       padding: 1px 7px;
       border-radius: 999px;
-      background: #eef2ff;
-      color: #4338ca;
+      background: var(--cron-bg);
+      color: var(--cron-ink);
       font-weight: 600;
     }
     .script-phone-tag {
       font-size: 11px;
       padding: 1px 7px;
       border-radius: 999px;
-      background: #fffbeb;
-      color: #b45309;
-      border: 1px solid #fde68a;
+      background: var(--warn-bg);
+      color: var(--warn-ink);
+      border: 1px solid var(--warn-border);
       font-weight: 600;
     }
-    .script-desc { font-size: 12.5px; color: #6b7280; line-height: 1.5; }
+    .script-desc { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
     .script-lastrun {
       margin-top: 6px;
       padding: 6px 9px;
@@ -472,8 +706,8 @@
       line-height: 1.45;
       word-break: break-word;
     }
-    .script-lastrun.ok { background: #ecfdf5; color: #065f46; }
-    .script-lastrun.error { background: #fef2f2; color: #991b1b; }
+    .script-lastrun.ok { background: var(--success-bg); color: var(--success-ink); }
+    .script-lastrun.error { background: var(--danger-bg); color: var(--danger-ink); }
     .switch-wrap {
       position: relative;
       display: inline-block;
@@ -487,7 +721,7 @@
       position: absolute;
       cursor: pointer;
       inset: 0;
-      background: #d1d5db;
+      background: var(--switch-off);
       border-radius: 999px;
       transition: background 0.2s;
     }
@@ -500,10 +734,10 @@
       top: 3px;
       border-radius: 50%;
       background: #ffffff;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
       transition: transform 0.2s;
     }
-    .switch-wrap input:checked + .switch-slider { background: #2563eb; }
+    .switch-wrap input:checked + .switch-slider { background: var(--primary); }
     .switch-wrap input:checked + .switch-slider::before { transform: translateX(20px); }
     .switch-wrap input:disabled + .switch-slider { opacity: 0.45; cursor: not-allowed; }
     .script-toolbar {
@@ -528,9 +762,9 @@
     .loading-card, .error-card {
       padding: 44px 24px;
       text-align: center;
-      color: #6b7280;
+      color: var(--muted);
     }
-    .error-card { color: #dc2626; }
+    .error-card { color: var(--danger); }
 
     .toast {
       position: fixed;
@@ -543,7 +777,7 @@
       border-radius: 10px;
       font-size: 13.5px;
       font-weight: 600;
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
       z-index: 9999;
       transition: transform 0.28s ease, opacity 0.28s ease;
       opacity: 0;
@@ -554,19 +788,19 @@
 
     /* Danger Zone & Two-Step Delete Modal */
     .danger-card {
-      border-color: #fecaca;
+      border-color: var(--danger-border);
     }
     .danger-card .section-head {
-      background: #fef2f2;
-      border-bottom-color: #fee2e2;
+      background: var(--danger-bg);
+      border-bottom-color: var(--danger-border);
     }
     .danger-card .section-head h2 {
-      color: #b91c1c;
+      color: var(--danger-ink);
     }
     .modal-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(15, 23, 42, 0.55);
+      background: rgba(15, 23, 42, 0.62);
       backdrop-filter: blur(2px);
       display: none;
       align-items: center;
@@ -578,38 +812,38 @@
     .modal-box {
       width: 100%;
       max-width: 440px;
-      background: #ffffff;
+      background: var(--card);
       border-radius: 16px;
-      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
-      border: 1px solid #fee2e2;
+      box-shadow: var(--shadow-modal);
+      border: 1px solid var(--danger-border);
       overflow: hidden;
     }
     .modal-head {
-      background: #fef2f2;
+      background: var(--danger-bg);
       padding: 16px 20px;
-      border-bottom: 1px solid #fecaca;
+      border-bottom: 1px solid var(--danger-border);
       display: flex;
       align-items: center;
       justify-content: space-between;
     }
-    .modal-head h3 { font-size: 16px; font-weight: 700; color: #991b1b; }
+    .modal-head h3 { font-size: 16px; font-weight: 700; color: var(--danger-ink); }
     .modal-close {
       border: none;
       background: transparent;
-      color: #991b1b;
+      color: var(--danger-ink);
       font-size: 20px;
       line-height: 1;
       cursor: pointer;
       padding: 2px 6px;
     }
-    .modal-body { padding: 16px 20px 20px; font-size: 13px; color: #374151; line-height: 1.65; }
+    .modal-body { padding: 16px 20px 20px; font-size: 13px; color: var(--ink-sub); line-height: 1.65; }
     .modal-list {
       margin: 10px 0 12px;
       padding: 10px 14px 10px 26px;
-      background: #fff7ed;
-      border: 1px solid #fed7aa;
+      background: var(--modal-list-bg);
+      border: 1px solid var(--modal-list-border);
       border-radius: 10px;
-      color: #9a3412;
+      color: var(--modal-list-ink);
       font-size: 12.5px;
     }
     .modal-list li { margin-bottom: 4px; }
@@ -620,7 +854,7 @@
       margin: 12px 0 10px;
       font-size: 12.5px;
       font-weight: 600;
-      color: #111827;
+      color: var(--ink);
       cursor: pointer;
       user-select: none;
     }
@@ -636,7 +870,7 @@
       .dashboard-grid { grid-template-columns: 1fr; }
       .quick-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .qm-item:nth-child(2) { border-right: none; }
-      .qm-item:nth-child(1), .qm-item:nth-child(2) { border-bottom: 1px solid #f1f5f9; }
+      .qm-item:nth-child(1), .qm-item:nth-child(2) { border-bottom: 1px solid var(--border-subtle); }
     }
 
     @media (max-width: 640px) {
@@ -649,6 +883,17 @@
       .action-row { flex-direction: column; }
     }
   </style>
+  <script>
+    (function () {
+      try {
+        const saved = localStorage.getItem('yyb_theme');
+        const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        if (saved === 'dark' || (!saved && prefersDark)) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      } catch {}
+    })();
+  </script>
 </head>
 <body>
   <div class="page-wrap" id="pageWrap">
@@ -670,7 +915,7 @@
           <li>历史定时任务执行日志与 WxPusher 实时推送绑定；</li>
           <li>远端脚本执行器中属于本账号的本地状态与缓存目录。</li>
         </ul>
-        <div style="font-size:12px;color:#6b7280">
+        <div class="muted-text" style="font-size:12px">
           注：如您此前已在青龙面板同步过京东 Cookie，已写入的环境变量不会被强制抹除，后续本平台将停止为您续期。
         </div>
         <label class="modal-check">
@@ -678,7 +923,7 @@
           <span>我已知晓以上全部数据将被永久删除且无法恢复</span>
         </label>
         <div style="margin-bottom:14px">
-          <div style="font-size:12px;color:#4b5563;margin-bottom:5px">请在下方手动输入 <strong style="color:#dc2626">确认删除</strong> 以解锁删除按钮：</div>
+          <div class="sub-text" style="font-size:12px;margin-bottom:5px">请在下方手动输入 <strong class="danger-text">确认删除</strong> 以解锁删除按钮：</div>
           <input class="uid-input" style="width:100%" id="delConfirmInput" type="text" autocomplete="off" placeholder="请输入：确认删除" oninput="updateDeleteSubmitState()">
         </div>
         <div class="action-row">
@@ -702,6 +947,55 @@
     let _scriptDraft = {};
 
     function $(id) { return document.getElementById(id); }
+
+    function updateThemeBtn() {
+      const btn = $('themeToggleBtn');
+      if (!btn) return;
+      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      btn.textContent = isDark ? '☀️ 浅色' : '🌙 深色';
+    }
+
+    function toggleTheme() {
+      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      if (isDark) {
+        document.documentElement.removeAttribute('data-theme');
+        try { localStorage.setItem('yyb_theme', 'light'); } catch {}
+      } else {
+        document.documentElement.setAttribute('data-theme', 'dark');
+        try { localStorage.setItem('yyb_theme', 'dark'); } catch {}
+      }
+      updateThemeBtn();
+    }
+
+    (function bindThemeSync() {
+      try {
+        if (window.matchMedia) {
+          const mq = window.matchMedia('(prefers-color-scheme: dark)');
+          const onSystemChange = (ev) => {
+            try {
+              if (localStorage.getItem('yyb_theme')) return;
+            } catch {}
+            if (ev.matches) {
+              document.documentElement.setAttribute('data-theme', 'dark');
+            } else {
+              document.documentElement.removeAttribute('data-theme');
+            }
+            updateThemeBtn();
+          };
+          if (mq.addEventListener) mq.addEventListener('change', onSystemChange);
+          else if (mq.addListener) mq.addListener(onSystemChange);
+        }
+        window.addEventListener('storage', (ev) => {
+          if (ev.key !== 'yyb_theme') return;
+          if (ev.newValue === 'dark') {
+            document.documentElement.setAttribute('data-theme', 'dark');
+          } else if (ev.newValue === 'light') {
+            document.documentElement.removeAttribute('data-theme');
+          }
+          updateThemeBtn();
+        });
+      } catch {}
+    })();
 
     function escapeHTML(v) {
       return String(v ?? '')
@@ -882,6 +1176,7 @@
               </div>
             </div>
             <div class="hero-actions">
+              <button class="chip-btn" id="themeToggleBtn" type="button" onclick="toggleTheme()">🌙 深色</button>
               <button class="chip-btn" id="checkLiveBtn" onclick="refreshMyLiveness()">🔄 检测状态</button>
               <a class="chip-btn" href="/?ref=${encodeURIComponent(acc.openid)}&channel=${encodeURIComponent(ch)}">📷 返回重扫</a>
               ${resp.is_admin ? '<a class="chip-btn" href="/admin">⚙️ 管理后台</a>' : ''}
@@ -915,7 +1210,7 @@
             <div class="card">
               <div class="section-head">
                 <h2>📱 京东验证与账号详情</h2>
-                <span style="font-size:12px;color:#6b7280">自动续期中心</span>
+                <span class="muted-text" style="font-size:12px">自动续期中心</span>
               </div>
               <div class="section-body">
                 ${riskBanner}
@@ -960,10 +1255,10 @@
             <div class="card">
               <div class="section-head">
                 <h2>🔔 WxPusher 实时消息提醒</h2>
-                <a href="https://wxpusher.zjiecode.com/download/" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:#2563eb;text-decoration:none;font-weight:600">下载客户端 ↗</a>
+                <a class="link-primary" href="https://wxpusher.zjiecode.com/download/" target="_blank" rel="noopener noreferrer" style="font-size:12px">下载客户端 ↗</a>
               </div>
               <div class="section-body" id="wxpSectionBody">
-                <div style="text-align:center;padding:18px 0;color:#6b7280;font-size:13px">正在加载 WxPusher 绑定状态…</div>
+                <div class="muted-text" style="text-align:center;padding:18px 0;font-size:13px">正在加载 WxPusher 绑定状态…</div>
               </div>
             </div>
 
@@ -971,10 +1266,10 @@
             <div class="card danger-card">
               <div class="section-head">
                 <h2>⚠️ 账号注销与数据清理</h2>
-                <span style="font-size:12px;color:#b91c1c">不可撤销</span>
+                <span class="danger-text" style="font-size:12px;font-weight:600">不可撤销</span>
               </div>
               <div class="section-body">
-                <div style="font-size:12.5px;color:#6b7280;line-height:1.65;margin-bottom:12px">
+                <div class="muted-text" style="font-size:12.5px;line-height:1.65;margin-bottom:12px">
                   不再使用本平台时，可随时彻底注销当前微信账号并清空授权凭证、公众号关联、任务订阅、执行日志及缓存（不会取消您微信中对公众号的关注）。
                 </div>
                 <button class="btn btn-danger-ghost btn-sm btn-block" type="button" onclick="openDeleteModal()">🗑️ 注销并彻底删除我的账号与全部记录</button>
@@ -987,15 +1282,16 @@
             <div class="card">
               <div class="section-head">
                 <h2>🤖 微信小程序定时任务</h2>
-                <span id="scriptsHeadBadge" style="font-size:12px;color:#6b7280">自动调度 · 无需手动运行</span>
+                <span id="scriptsHeadBadge" class="muted-text" style="font-size:12px">自动调度 · 无需手动运行</span>
               </div>
               <div class="section-body" id="scriptsSectionBody">
-                <div style="text-align:center;padding:24px 0;color:#6b7280;font-size:13px">正在加载小程序任务配置…</div>
+                <div class="muted-text" style="text-align:center;padding:24px 0;font-size:13px">正在加载小程序任务配置…</div>
               </div>
             </div>
           </div>
         </div>
       `;
+      updateThemeBtn();
     }
 
     async function loadMyStatus() {
@@ -1012,7 +1308,7 @@
         $('pageWrap').innerHTML = `
           <div class="card error-card">
             <p style="font-size:17px;font-weight:700;margin-bottom:10px">登录态已失效或尚未扫码</p>
-            <p style="font-size:13px;color:#6b7280;margin-bottom:20px">${escapeHTML(e.message || '请先使用微信扫码登录')}</p>
+            <p class="muted-text" style="font-size:13px;margin-bottom:20px">${escapeHTML(e.message || '请先使用微信扫码登录')}</p>
             <a class="btn btn-blue" href="/scan">前往扫码登录</a>
           </div>
         `;
@@ -1158,7 +1454,7 @@
       } catch (e) {
         const box = $('wxpSectionBody');
         if (box && initial) {
-          box.innerHTML = `<div style="color:#dc2626;font-size:13px">加载 WxPusher 绑定信息失败：${escapeHTML(e.message || '网络错误')}</div>`;
+          box.innerHTML = `<div class="danger-text" style="font-size:13px">加载 WxPusher 绑定信息失败：${escapeHTML(e.message || '网络错误')}</div>`;
         }
       }
     }
@@ -1197,6 +1493,7 @@
       const box = $('wxpSectionBody');
       if (!box) return;
       const downloadUrl = data.download_url || 'https://wxpusher.zjiecode.com/download/';
+      const summarySchedule = data.summary_schedule || (_scriptsData && _scriptsData.summary_schedule) || '';
       updateTopPushBadge(Boolean(data.bound), data.masked_uid || '');
 
       if (data.bound) {
@@ -1209,6 +1506,9 @@
           callback: '订阅回调绑定'
         };
         const srcText = srcMap[data.source] || data.source || '已关联';
+        const digestCopy = summarySchedule
+          ? `；已勾选的微信小程序定时任务结果将按<strong>${escapeHTML(summarySchedule)}</strong>统一合并推送。`
+          : '。';
         box.innerHTML = `
           <div class="wxp-bound-box">
             <div style="font-size:15px;font-weight:700;margin-bottom:6px">✅ 已绑定 WxPusher 实时提醒</div>
@@ -1216,8 +1516,8 @@
               <div>接收标识：<span class="mono">${escapeHTML(data.masked_uid || '')}</span>（${escapeHTML(srcText)}）</div>
               <div>绑定时间：${formatTime(data.bound_at)}</div>
             </div>
-            <div style="margin-top:8px;font-size:12.5px;color:#047857">
-              当青龙或服务端检测到您的账号<strong>触发京东登录二验</strong>或<strong>需要重新扫码授权</strong>时，将自动把链接推送到您的 WxPusher 客户端。
+            <div class="wxp-bound-sub">
+              当检测到您的账号<strong>触发京东登录二验</strong>或<strong>需要重新扫码授权</strong>时将实时推送到您的 WxPusher 客户端${digestCopy}
             </div>
           </div>
           <div class="wxp-steps" style="margin-bottom:12px">
@@ -1234,8 +1534,8 @@
       if (!data.configured) {
         box.innerHTML = `
           <div class="wxp-steps">
-            <div style="font-weight:700;color:#b45309;margin-bottom:4px">⚠️ 服务端尚未配置 WXPUSHER_APP_TOKEN</div>
-            <div>请联系管理员在 YYB 容器环境变量中配置 <code>WXPUSHER_APP_TOKEN</code> 以启用扫码一键绑定；您也可以先安装 <a href="${escapeHTML(downloadUrl)}" target="_blank" rel="noopener noreferrer" style="color:#2563eb">WxPusher 客户端</a> 并手动填入 UID 预先绑定：</div>
+            <div style="font-weight:700;color:var(--warn-ink);margin-bottom:4px">⚠️ 服务端尚未配置 WXPUSHER_APP_TOKEN</div>
+            <div>请联系管理员在 YYB 容器环境变量中配置 <code>WXPUSHER_APP_TOKEN</code> 以启用扫码一键绑定；您也可以先安装 <a class="link-primary" href="${escapeHTML(downloadUrl)}" target="_blank" rel="noopener noreferrer">WxPusher 客户端</a> 并手动填入 UID 预先绑定：</div>
             <div class="uid-input-row">
               <input class="uid-input" id="manualUidInput" placeholder="输入 UID_ 开头的 WxPusher UID">
               <button class="btn btn-blue btn-sm" onclick="bindManualUID()">绑定</button>
@@ -1252,11 +1552,11 @@
       if (qr && qr.image_url) {
         qrHtml = `
           <div class="wxp-qr-box">
-            <div style="font-size:13px;font-weight:600;color:#111827;margin-bottom:10px">
+            <div style="font-size:13px;font-weight:600;color:var(--ink);margin-bottom:10px">
               使用 WxPusher App 或微信扫描二维码绑定「${escapeHTML(data.app_name || 'YYB 消息通知')}」
             </div>
             <img class="wxp-qr-img" src="${escapeHTML(qr.image_url)}" alt="WxPusher 绑定二维码">
-            <div id="wxpQrCountdown" style="margin-top:10px;font-size:12px;color:#6b7280">
+            <div id="wxpQrCountdown" class="muted-text" style="margin-top:10px;font-size:12px">
               扫码关注后本页将自动检测并完成绑定…
             </div>
             <div class="action-row" style="margin-top:12px">
@@ -1268,19 +1568,24 @@
       } else {
         qrHtml = `
           <div class="wxp-qr-box">
-            <div style="color:#dc2626;font-size:13px;margin-bottom:10px">${escapeHTML(data.qr_error || '二维码暂未生成')}</div>
+            <div class="danger-text" style="font-size:13px;margin-bottom:10px">${escapeHTML(data.qr_error || '二维码暂未生成')}</div>
             <button class="btn btn-blue btn-sm" id="wxpRefreshQrBtn" onclick="refreshWxPusherQR()">重新获取绑定二维码</button>
           </div>
         `;
       }
 
+      const scheduleTip = summarySchedule
+        ? `<div class="notice-pill info" style="margin-top:8px">📨 绑定后除了实时接收京东二验/重扫提醒，还将接收微信小程序任务日报：<strong>${escapeHTML(summarySchedule)}</strong></div>`
+        : '';
+
       box.innerHTML = `
         <div class="wxp-steps">
-          <strong>开启「二验提醒 &amp; 重新扫码提醒」只需两步：</strong>
+          <strong>开启「二验提醒 / 重扫提醒 / 任务每日汇总」只需两步：</strong>
           <ol>
-            <li>在手机应用商店或 <a href="${escapeHTML(downloadUrl)}" target="_blank" rel="noopener noreferrer" style="color:#2563eb;font-weight:600">官方下载页</a> 安装 <strong>WxPusher 消息推送平台</strong> App 并登录（支持安卓各厂商系统级后台推送、iOS APNs、鸿蒙及桌面端）；</li>
+            <li>在手机应用商店或 <a class="link-primary" href="${escapeHTML(downloadUrl)}" target="_blank" rel="noopener noreferrer">官方下载页</a> 安装 <strong>WxPusher 消息推送平台</strong> App 并登录（支持安卓各厂商系统级后台推送、iOS APNs、鸿蒙及桌面端）；</li>
             <li>扫描下方专属绑定二维码（手机本机浏览可直接点「手机本机一键打开订阅」），完成后自动关联您的当前账号。</li>
           </ol>
+          ${scheduleTip}
         </div>
         ${qrHtml}
         <details class="manual-uid-details">
@@ -1415,7 +1720,7 @@
           startGzhPolling();
         }
       } catch (e) {
-        box.innerHTML = `<div style="color:#dc2626;font-size:13px">加载小程序任务配置失败：${escapeHTML(e.message || '网络错误')}</div>`;
+        box.innerHTML = `<div class="danger-text" style="font-size:13px">加载小程序任务配置失败：${escapeHTML(e.message || '网络错误')}</div>`;
       }
     }
 
@@ -1504,31 +1809,44 @@
       const daysLeft = gzhDaysRemaining(expireAt);
       const scripts = data.scripts || [];
       const savedCnt = scripts.filter(s => Boolean(s.enabled)).length;
+      const summarySchedule = data.summary_schedule || '每日定时通过 WxPusher 汇总推送';
 
       updateTopGzhBadge(data);
       updateSelectedScriptsCounter();
+
+      const digestStripHtml = `
+        <div class="digest-strip" id="scriptsDigestNotice">
+          <span class="digest-strip-icon">📨</span>
+          <div>
+            <strong>结果汇总通知：${escapeHTML(summarySchedule)}</strong>
+            <div class="digest-strip-sub">
+              已勾选脚本在后台按各自时间自动执行，不逐条弹窗打扰，统一合并为一条日报发往您的 WxPusher；若个别脚本在汇总时间之后运行，其结果将自动并入次日汇总。
+            </div>
+          </div>
+        </div>
+      `;
 
       let topBanner = '';
       if (!bound && unsubscribed) {
         const code = data.bind_code || '';
         const cmdText = code ? `绑定 ${code}` : '';
         topBanner = `
-          <div class="gzh-unlock-box" style="background:#fef2f2;border-color:#fecaca">
-            <div style="font-size:14px;font-weight:700;color:#991b1b;margin-bottom:6px">
+          <div class="gzh-unlock-box is-danger">
+            <div class="gzh-title">
               🚫 检测到您已取消关注「${escapeHTML(gzhName)}」，定时任务已暂停（原勾选的 ${savedCnt} 项已保留）
             </div>
-            <div style="font-size:12.5px;color:#7f1d1d;line-height:1.65">
+            <div style="font-size:12.5px;line-height:1.65">
               您<strong>无需重新生成或发送绑定码</strong>！只需微信扫描下方二维码重新关注「<strong>${escapeHTML(gzhName)}</strong>」公众号，系统将在数秒内自动为您恢复全部已选定时任务。
             </div>
             <div class="gzh-qr-wrap">
               <img class="gzh-qr-img" src="${escapeHTML(gzhLink)}" alt="${escapeHTML(gzhName)} 公众号二维码">
               <div class="gzh-cmd-box">
                 <button class="btn btn-blue btn-sm" type="button" onclick="loadMyScripts(true)">🔄 我已重新关注，刷新状态</button>
-                <div style="font-size:11.5px;color:#991b1b">正在自动检测关注状态，重新关注后自动恢复解锁…</div>
+                <div class="gzh-poll-hint">正在自动检测关注状态，重新关注后自动恢复解锁…</div>
               </div>
             </div>
             <details class="manual-uid-details" style="margin-top:10px">
-              <summary style="color:#991b1b">更换了微信号？点此用 6 位绑定码重新绑定</summary>
+              <summary>更换了微信号？点此用 6 位绑定码重新绑定</summary>
               <div style="margin-top:8px">
                 ${code
                   ? `<div class="bind-code-pill">指令：${escapeHTML(cmdText)}</div>
@@ -1543,23 +1861,23 @@
         const code = data.bind_code || '';
         const cmdText = code ? `绑定 ${code}` : '';
         topBanner = `
-          <div class="gzh-unlock-box" style="background:#fffbeb;border-color:#fde68a">
-            <div style="font-size:14px;font-weight:700;color:#92400e;margin-bottom:6px">
+          <div class="gzh-unlock-box is-warn">
+            <div class="gzh-title">
               ⏳「${escapeHTML(gzhName)}」公众号验证已到期，定时任务已暂停（原勾选的 ${savedCnt} 项已保留）
             </div>
-            <div style="font-size:12.5px;color:#78350f;line-height:1.65">
+            <div style="font-size:12.5px;line-height:1.65">
               为确保持续关注，验证每 <strong>${ttlDays} 天</strong> 需复验一次。您<strong>无需重新生成绑定码</strong>，只需打开微信进入「<strong>${escapeHTML(gzhName)}</strong>」公众号发送以下指令即可秒续 ${ttlDays} 天并立即恢复运行：
             </div>
             <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px">
-              <div class="bind-code-pill" style="background:#ffffff;border-color:#fcd34d;color:#b45309">续期指令：yyb 续期</div>
+              <div class="bind-code-pill is-warn">续期指令：yyb 续期</div>
               <div class="action-row">
                 <button class="btn btn-blue btn-sm" type="button" onclick="copyText('yyb 续期', '✅ 已复制「yyb 续期」，请粘贴发送给「${escapeHTML(gzhName)}」公众号')">📋 复制「yyb 续期」</button>
                 <button class="btn btn-ghost btn-sm" type="button" onclick="loadMyScripts(true)">🔄 我已发送，刷新状态</button>
               </div>
-              <div style="font-size:11.5px;color:#92400e">正在自动检测续期状态，发送后几秒内本页将自动恢复…</div>
+              <div class="gzh-poll-hint">正在自动检测续期状态，发送后几秒内本页将自动恢复…</div>
             </div>
             <details class="manual-uid-details" style="margin-top:10px">
-              <summary style="color:#92400e">更换了微信号？点此重新扫码绑定（6位绑定码）</summary>
+              <summary>更换了微信号？点此重新扫码绑定（6位绑定码）</summary>
               <div class="gzh-qr-wrap">
                 <img class="gzh-qr-img" src="${escapeHTML(gzhLink)}" alt="${escapeHTML(gzhName)} 公众号二维码">
                 <div class="gzh-cmd-box">
@@ -1577,22 +1895,22 @@
         const code = data.bind_code || '';
         const cmdText = code ? `绑定 ${code}` : '';
         const ttlNotice = ttlDays > 0
-          ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#eff6ff;border:1px solid #dbeafe;font-size:12px;color:#1e40af;line-height:1.55">
+          ? `<div class="notice-pill info">
                📅 <strong>周期复验说明：</strong>因微信订阅号接口限制，为确保持续关注，验证有效期为 <strong>${ttlDays} 天</strong>。到期前 3 天 WxPusher 会自动提醒；后续续期<strong>无需再打开网页或重新抄码</strong>，只需在「${escapeHTML(gzhName)}」公众号发送 <code>yyb 续期</code> 即可一键延长 ${ttlDays} 天（已选任务配置永久保留，不会丢失）。
              </div>`
           : (realtimeProxy
-            ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;font-size:12px;color:#065f46;line-height:1.55">
+            ? `<div class="notice-pill ok">
                  🛡️ <strong>一次绑定·长期有效：</strong>完成首次绑定后，只要保持关注「${escapeHTML(gzhName)}」公众号即永久免复验、零打扰；若取消关注则自动暂停任务并保留您的勾选配置，重新关注即可自动恢复。
                </div>`
             : '');
         topBanner = `
           <div class="gzh-unlock-box">
-            <div style="font-size:14px;font-weight:700;color:#111827;margin-bottom:6px">
+            <div class="gzh-title">
               🔒 先关注「${escapeHTML(gzhName)}」微信公众号即可免费解锁以下 9 项定时任务
             </div>
-            <div style="font-size:12.5px;color:#475569;line-height:1.65">
+            <div style="font-size:12.5px;line-height:1.65">
               1. 微信扫描下方二维码关注「<strong>${escapeHTML(gzhName)}</strong>」公众号；<br>
-              2. 点击生成 6 位绑定码，并在公众号对话窗口发送：<code style="background:#e2e8f0;padding:1px 5px;border-radius:4px">绑定 6位数字</code>（用于关联当前网页账号，仅需首次操作一次）；<br>
+              2. 点击生成 6 位绑定码，并在公众号对话窗口发送：<code>绑定 6位数字</code>（用于关联当前网页账号，仅需首次操作一次）；<br>
               3. 收到绑定成功回复后，本页将自动解锁全部任务开关（由后台按定时执行，无需手动操作）。
             </div>
             ${ttlNotice}
@@ -1605,9 +1923,9 @@
                        <button class="btn btn-blue btn-sm" type="button" onclick="copyText('${escapeHTML(cmdText)}', '✅ 绑定指令已复制，请粘贴发送给「${escapeHTML(gzhName)}」')">📋 复制绑定指令</button>
                        <button class="btn btn-ghost btn-sm" type="button" onclick="loadMyScripts(true)">🔄 我已发送，刷新状态</button>
                      </div>
-                     <div style="font-size:11.5px;color:#64748b">正在自动检测绑定状态（绑定码 30 分钟内有效）…</div>`
+                     <div class="gzh-poll-hint">正在自动检测绑定状态（绑定码 30 分钟内有效）…</div>`
                   : `<button class="btn btn-blue btn-sm" id="genGzhCodeBtn" type="button" onclick="requestGzhBindCode()">🔑 获取 6 位绑定码</button>
-                     <div style="font-size:11.5px;color:#64748b">点击生成后在「${escapeHTML(gzhName)}」公众号发送即可解锁</div>`
+                     <div class="gzh-poll-hint">点击生成后在「${escapeHTML(gzhName)}」公众号发送即可解锁</div>`
                 }
               </div>
             </div>
@@ -1615,28 +1933,28 @@
         `;
       } else {
         const wxpTip = data.wxpusher_bound
-          ? `✅ 结果汇总将通过 <strong>WxPusher</strong> 推送给您（${escapeHTML(data.summary_schedule || '每日定时汇总')}）。`
-          : `⚠️ 您尚未绑定下方 <strong>WxPusher</strong>，建议先完成绑定以便接收定时任务结果汇总与到期续期提醒（${escapeHTML(data.summary_schedule || '每日定时汇总')}）。`;
+          ? `✅ 已绑定 <strong>WxPusher</strong>，将按上方汇总时间准点接收任务日报。`
+          : `⚠️ 您尚未绑定左侧 <strong>WxPusher</strong>，建议先完成绑定，否则将无法接收任务汇总日报与异常提醒。`;
         let ttlLine = '';
         if (ttlDays > 0 && expireAt > 0) {
           const expDate = formatDateYMD(expireAt);
           if (daysLeft !== null && daysLeft <= 7) {
             ttlLine = `
-              <div style="margin-top:8px;padding:9px 11px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:12px;line-height:1.55">
+              <div class="notice-pill warn">
                 ⏰ <strong>验证将于 ${escapeHTML(expDate)} 到期（仅剩 ${daysLeft} 天）</strong>：无需重开网页拿码，在「${escapeHTML(gzhName)}」公众号发送 <code>yyb 续期</code> 即可立刻延长 ${ttlDays} 天！
                 <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">
-                  <button class="mini-btn" style="margin-left:0;background:#ffffff;border-color:#fcd34d;color:#b45309;font-weight:600" type="button" onclick="copyText('yyb 续期', '✅ 已复制「yyb 续期」')">📋 复制「yyb 续期」</button>
-                  <button class="mini-btn" style="margin-left:0;background:#ffffff" type="button" onclick="loadMyScripts(true)">🔄 刷新有效期</button>
+                  <button class="mini-btn is-warn" style="margin-left:0" type="button" onclick="copyText('yyb 续期', '✅ 已复制「yyb 续期」')">📋 复制「yyb 续期」</button>
+                  <button class="mini-btn" style="margin-left:0" type="button" onclick="loadMyScripts(true)">🔄 刷新有效期</button>
                 </div>
               </div>`;
           } else {
-            ttlLine = `<div style="margin-top:6px;font-size:12px;color:#047857">📅 当前验证有效期至 <strong>${escapeHTML(expDate)}</strong>（剩余 ${daysLeft} 天）· 每 ${ttlDays} 天在「${escapeHTML(gzhName)}」发一句 <code>yyb 续期</code> 即可免码续期（到期前 3 天自动提醒，已选任务永不丢失）。</div>`;
+            ttlLine = `<div class="wxp-bound-sub" style="margin-top:6px;font-size:12px">📅 当前验证有效期至 <strong>${escapeHTML(expDate)}</strong>（剩余 ${daysLeft} 天）· 每 ${ttlDays} 天在「${escapeHTML(gzhName)}」发一句 <code>yyb 续期</code> 即可免码续期（到期前 3 天自动提醒，已选任务永不丢失）。</div>`;
           }
         } else if (realtimeProxy) {
-          ttlLine = `<div style="margin-top:6px;font-size:12px;color:#047857">🛡️ <strong>实时关注守护中</strong> · 保持关注「${escapeHTML(gzhName)}」期间长期有效，无需任何重复验证操作。</div>`;
+          ttlLine = `<div class="wxp-bound-sub" style="margin-top:6px;font-size:12px">🛡️ <strong>实时关注守护中</strong> · 保持关注「${escapeHTML(gzhName)}」期间长期有效，无需任何重复验证操作。</div>`;
         }
         const runnerTip = !data.runner_configured
-          ? `<div style="margin-top:6px;color:#b45309;font-size:12px">⚠️ 管理员尚未配置脚本执行器（AUTORPOST_URL），您可先完成勾选保存。</div>`
+          ? `<div style="margin-top:6px;color:var(--warn-ink);font-size:12px">⚠️ 管理员尚未配置脚本执行器（AUTORPOST_URL），您可先完成勾选保存。</div>`
           : '';
         topBanner = `
           <div class="wxp-bound-box" style="margin-bottom:14px">
@@ -1703,7 +2021,7 @@
         `
         : '';
 
-      box.innerHTML = `${topBanner}<div class="script-list">${listHtml}</div>${footerHtml}`;
+      box.innerHTML = `${topBanner}${digestStripHtml}<div class="script-list">${listHtml}</div>${footerHtml}`;
     }
 
     // ── 自助注销账号（防误触二次确认） ──
