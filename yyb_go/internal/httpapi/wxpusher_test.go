@@ -69,7 +69,7 @@ func TestWxPusherBindingCallbackAndIframeAlertPush(t *testing.T) {
 		WxPusherAppToken: "AT_test_token_123456",
 		WxPusherAppName:  "测试推送应用",
 		WxPusherBaseURL:  mockWxPusher.URL,
-		WebDomain:        "https://qr.sheepgreen.top",
+		WebDomain:        "https://yyb.example.test",
 	})
 	if err != nil {
 		t.Fatalf("NewApp() error = %v", err)
@@ -79,7 +79,7 @@ func TestWxPusherBindingCallbackAndIframeAlertPush(t *testing.T) {
 	ctx := context.Background()
 	nick := "Green"
 	status := "alive"
-	acc, err := app.DB().UpsertAccount(ctx, "owNAX6testOpenID123", "dummy-buf", &nick, &nick, nil, nil, nil, &status)
+	acc, err := app.DB().UpsertAccount(ctx, "oTestOpenID123", "dummy-buf", &nick, &nick, nil, nil, nil, &status)
 	if err != nil {
 		t.Fatalf("UpsertAccount() error = %v", err)
 	}
