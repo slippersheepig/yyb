@@ -4,6 +4,33 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>京东自动续期平台 — 微信扫码登录</title>
+  <meta name="description" content="微信扫码安全授权 · 京东自动续期领京豆 · 微信小程序每日自动签到 · WxPusher 实时提醒">
+  <meta name="theme-color" content="#2563eb">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="京东自动续期">
+  <!-- Open Graph / iOS Safari & 微信朋友圈分享缩略图 -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="京东自动续期平台">
+  <meta property="og:title" content="京东自动续期平台 — 微信扫码登录">
+  <meta property="og:description" content="微信扫码安全授权 · 京东自动续期领京豆 · 小程序每日自动签到 · WxPusher 实时提醒">
+  <meta property="og:url" content="{{PUBLIC_ORIGIN}}/">
+  <meta property="og:image" content="{{PUBLIC_ORIGIN}}/static/share-icon.jpg">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="512">
+  <meta property="og:image:height" content="512">
+  <meta itemprop="name" content="京东自动续期平台 — 微信扫码登录">
+  <meta itemprop="description" content="微信扫码安全授权 · 京东自动续期领京豆 · 小程序每日自动签到 · WxPusher 实时提醒">
+  <meta itemprop="image" content="{{PUBLIC_ORIGIN}}/static/share-icon.jpg">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="京东自动续期平台 — 微信扫码登录">
+  <meta name="twitter:description" content="微信扫码安全授权 · 京东自动续期领京豆 · 小程序每日自动签到 · WxPusher 实时提醒">
+  <meta name="twitter:image" content="{{PUBLIC_ORIGIN}}/static/share-icon.jpg">
+  <!-- Favicon & Apple Touch Icon -->
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="64x64" href="/static/favicon-64.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
   <style>
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 
@@ -81,8 +108,8 @@
       color: var(--ink);
     }
     .brand-logo {
-      width: 36px;
-      height: 36px;
+      width: 38px;
+      height: 38px;
       border-radius: 10px;
       background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
       color: #ffffff;
@@ -93,6 +120,13 @@
       font-size: 17px;
       box-shadow: 0 4px 12px rgba(37, 99, 235, 0.28);
       flex-shrink: 0;
+      overflow: hidden;
+    }
+    .brand-logo img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
     }
     .brand-text h1 {
       font-size: 17px;
@@ -619,9 +653,13 @@
   </script>
 </head>
 <body>
+  <!-- 供微信内置浏览器无 JS-SDK 转发时自动识别的 512x512 品牌缩略图（不占视觉布局） -->
+  <div style="position:fixed;left:-9999px;top:-9999px;width:0;height:0;overflow:hidden;opacity:0;pointer-events:none" aria-hidden="true">
+    <img src="/static/share-icon.jpg" alt="京东自动续期平台" width="512" height="512">
+  </div>
   <header class="topbar">
     <a class="brand" href="/">
-      <div class="brand-logo">JD</div>
+      <div class="brand-logo"><img src="/static/favicon-64.png" alt="Logo"></div>
       <div class="brand-text">
         <h1>京东自动续期平台</h1>
         <p>电脑管家 / 应用宝扫码授权 · 自动领京豆红包 · WxPusher 实时提醒</p>
