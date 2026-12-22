@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"html"
 	"io"
 	"log"
 	"net/http"
@@ -550,6 +551,10 @@ func (a *App) Handler() http.Handler {
 	router.Any("/health", func(c *gin.Context) {
 		writeJSON(c.Writer, http.StatusOK, gin.H{"ok": true})
 	})
+	router.Any("/favicon.ico", gin.WrapF(a.serveStaticIcon("favicon.ico", "image/x-icon")))
+	router.Any("/apple-touch-icon.png", gin.WrapF(a.serveStaticIcon("apple-touch-icon.png", "image/png")))
+	router.Any("/apple-touch-icon-precomposed.png", gin.WrapF(a.serveStaticIcon("apple-touch-icon.png", "image/png")))
+	router.Any("/site.webmanifest", gin.WrapF(a.serveStaticIcon("site.webmanifest", "application/manifest+json")))
 	router.StaticFS("/static", http.Dir(a.resources.Static))
 	router.Any("/api/scan-channels", gin.WrapF(a.handleScanChannels))
 	router.Any("/qr", gin.WrapF(a.handleQRRoot))
@@ -652,29 +657,29 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
-	if r.Method != http.MethodGet {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	serveFileOrText(w, r, filepath.Join(a.resources.Templates, "scan.html"), fallbackScanHTML)
+	a.serveHTMLPage(w, r, filepath.Join(a.resources.Templates, "scan.html"), fallbackScanHTML)
 }
 
 func (a *App) handleScan(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	serveFileOrText(w, r, filepath.Join(a.resources.Templates, "scan.html"), fallbackScanHTML)
+	a.serveHTMLPage(w, r, filepath.Join(a.resources.Templates, "scan.html"), fallbackScanHTML)
 }
 
 func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
-	case http.MethodGet:
+	case http.MethodGet, http.MethodHead:
 		if cookie, err := r.Cookie("yyb_admin"); err == nil && a.webAuth.IsValidAdmin(cookie.Value) {
 			http.Redirect(w, r, "/admin", http.StatusFound)
 			return
 		}
-		serveFileOrText(w, r, filepath.Join(a.resources.Templates, "login.html"), fallbackLoginHTML)
+		a.serveHTMLPage(w, r, filepath.Join(a.resources.Templates, "login.html"), fallbackLoginHTML)
 	case http.MethodPost:
 		_ = r.ParseForm()
 		user := strings.TrimSpace(r.FormValue("username"))
@@ -743,19 +748,19 @@ func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleAdmin(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	serveFileOrText(w, r, filepath.Join(a.resources.Templates, "index.html"), fallbackIndexHTML)
+	a.serveHTMLPage(w, r, filepath.Join(a.resources.Templates, "index.html"), fallbackIndexHTML)
 }
 
 func (a *App) handleMy(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	serveFileOrText(w, r, filepath.Join(a.resources.Templates, "user.html"), fallbackMyHTML)
+	a.serveHTMLPage(w, r, filepath.Join(a.resources.Templates, "user.html"), fallbackMyHTML)
 }
 
 func (a *App) handleDocs(w http.ResponseWriter, r *http.Request) {
@@ -2108,6 +2113,79 @@ func writeError(w http.ResponseWriter, status int, detail string) {
 		Msg:  detail,
 		Data: nil,
 	})
+}
+
+func (a *App) requestPublicOrigin(r *http.Request) string {
+	if domain := strings.TrimRight(strings.TrimSpace(a.cfg.WebDomain), "/"); domain != "" {
+		if !strings.HasPrefix(domain, "http://") && !strings.HasPrefix(domain, "https://") {
+			domain = "https://" + domain
+		}
+		return domain
+	}
+	if r == nil {
+		return ""
+	}
+	host := strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
+	if idx := strings.Index(host, ","); idx >= 0 {
+		host = strings.TrimSpace(host[:idx])
+	}
+	if host == "" {
+		host = strings.TrimSpace(r.Host)
+	}
+	if host == "" {
+		return ""
+	}
+	proto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))
+	if idx := strings.Index(proto, ","); idx >= 0 {
+		proto = strings.TrimSpace(proto[:idx])
+	}
+	if proto != "http" && proto != "https" {
+		if r.TLS != nil {
+			proto = "https"
+		} else {
+			proto = "http"
+		}
+	}
+	return proto + "://" + host
+}
+
+func (a *App) serveHTMLPage(w http.ResponseWriter, r *http.Request, path, fallback string) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	var content string
+	if raw, err := os.ReadFile(path); err == nil {
+		content = string(raw)
+	} else {
+		content = fallback
+	}
+	if strings.Contains(content, "{{PUBLIC_ORIGIN}}") {
+		origin := html.EscapeString(a.requestPublicOrigin(r))
+		content = strings.ReplaceAll(content, "{{PUBLIC_ORIGIN}}", origin)
+	}
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = w.Write([]byte(content))
+}
+
+func (a *App) serveStaticIcon(filename, contentType string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		p := filepath.Join(a.resources.Static, filename)
+		if _, err := os.Stat(p); err != nil {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+		w.Header().Set("Cache-Control", "public, max-age=604800")
+		if contentType != "" {
+			w.Header().Set("Content-Type", contentType)
+		}
+		http.ServeFile(w, r, p)
+	}
 }
 
 func serveFileOrText(w http.ResponseWriter, r *http.Request, path, fallback string) {
