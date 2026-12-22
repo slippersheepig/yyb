@@ -59,6 +59,7 @@ type Config struct {
 	WxMpAppID              string
 	ScriptSchedulerEnabled bool
 	ScriptSummaryTimes     string
+	LxxfMainRef            string
 	WxPusherAppToken       string
 	WxPusherAppName        string
 	WxPusherBaseURL        string
