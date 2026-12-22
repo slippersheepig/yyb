@@ -233,3 +233,38 @@ func TestSelfDeleteRequiresConfirmAndCascades(t *testing.T) {
 		t.Fatalf("expected wxpusher_bindings to cascade delete")
 	}
 }
+
+func TestLxxfMainAccountLockedLast(t *testing.T) {
+	accounts := []store.WechatAccount{
+		{ID: 101, OpenID: "oTestMain_001"},
+		{ID: 102, OpenID: "oScout_01"},
+		{ID: 103, OpenID: "oScout_02"},
+	}
+
+	// 1. Empty env leaves default DB order untouched (no hardcoded OpenID in source)
+	defFirst, defLast := partitionAccountsForScript("lxxf", "", accounts)
+	if len(defFirst) != 3 || len(defLast) != 0 {
+		t.Fatalf("expected empty main ref to keep all accounts in firstPhase, got first=%d last=%d", len(defFirst), len(defLast))
+	}
+
+	// 2. Configured YYB_LXXF_MAIN_REF / LXXF_MAIN_REF locks target account strictly into lastPhase
+	first, last := partitionAccountsForScript("lxxf", "oTestMain_001", accounts)
+	if len(first) != 2 || first[0].OpenID != "oScout_01" || first[1].OpenID != "oScout_02" {
+		t.Fatalf("expected 2 scout accounts in firstPhase, got %+v", first)
+	}
+	if len(last) != 1 || last[0].OpenID != "oTestMain_001" {
+		t.Fatalf("expected main account locked in lastPhase, got %+v", last)
+	}
+
+	// 3. When only main account is eligible (no scouts), it executes immediately in firstPhase
+	soloFirst, soloLast := partitionAccountsForScript("lxxf", "oTestMain_001", accounts[:1])
+	if len(soloFirst) != 1 || soloFirst[0].OpenID != "oTestMain_001" || len(soloLast) != 0 {
+		t.Fatalf("expected solo main account to run immediately without empty phase, got first=%+v last=%+v", soloFirst, soloLast)
+	}
+
+	// 4. Other scripts are unaffected even when main ref is configured
+	otherFirst, otherLast := partitionAccountsForScript("fzqd", "oTestMain_001", accounts)
+	if len(otherFirst) != 3 || len(otherLast) != 0 {
+		t.Fatalf("expected non-lxxf scripts untouched, got first=%d last=%d", len(otherFirst), len(otherLast))
+	}
+}
