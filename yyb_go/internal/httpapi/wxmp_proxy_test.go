@@ -268,3 +268,54 @@ func TestLxxfMainAccountLockedLast(t *testing.T) {
 		t.Fatalf("expected non-lxxf scripts untouched, got first=%d last=%d", len(otherFirst), len(otherLast))
 	}
 }
+
+func TestShareMetadataAndRootIcons(t *testing.T) {
+	app := &App{
+		cfg: Config{
+			WebDomain: "https://yyb.example.test",
+		},
+		resources: resources{
+			Templates: "../../resource/templates",
+			Static:    "../../resource/static",
+		},
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	app.handleIndex(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `content="https://yyb.example.test/static/share-icon.jpg"`) {
+		t.Fatalf("expected absolute og:image URL in scan.html, got snippet: %s", body[:min(len(body), 1200)])
+	}
+	if strings.Contains(body, "{{PUBLIC_ORIGIN}}") {
+		t.Fatalf("placeholder {{PUBLIC_ORIGIN}} must be fully replaced")
+	}
+
+	// Verify HEAD / works for iOS Safari / WeChat crawlers
+	headReq := httptest.NewRequest(http.MethodHead, "/", nil)
+	headRec := httptest.NewRecorder()
+	app.handleIndex(headRec, headReq)
+	if headRec.Code != http.StatusOK || headRec.Body.Len() != 0 {
+		t.Fatalf("HEAD / expected 200 empty body, got %d len=%d", headRec.Code, headRec.Body.Len())
+	}
+
+	// Verify root favicon & apple-touch-icon handlers return 200
+	for _, tc := range []struct {
+		file string
+		mime string
+	}{
+		{"favicon.ico", "image/x-icon"},
+		{"apple-touch-icon.png", "image/png"},
+		{"site.webmanifest", "application/manifest+json"},
+	} {
+		icReq := httptest.NewRequest(http.MethodGet, "/"+tc.file, nil)
+		icRec := httptest.NewRecorder()
+		app.serveStaticIcon(tc.file, tc.mime)(icRec, icReq)
+		if icRec.Code != http.StatusOK || icRec.Body.Len() == 0 {
+			t.Fatalf("GET /%s expected 200 non-empty, got %d len=%d", tc.file, icRec.Code, icRec.Body.Len())
+		}
+	}
+}
