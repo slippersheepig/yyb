@@ -1077,7 +1077,7 @@
         <div>此操作<strong>不可撤销</strong>。确认后，系统将立即彻底清除当前微信账号在本平台的以下全部记录：</div>
         <ul class="modal-list">
           <li>微信扫码授权凭证、底层协议会话缓存及常驻设备订阅；</li>
-          <li>公众号关注绑定关系与全部 9 项微信小程序定时任务订阅；</li>
+          <li>公众号关注绑定关系与全部微信小程序定时任务订阅；</li>
           <li>历史定时任务执行日志与 WxPusher 实时推送绑定；</li>
           <li>远端脚本执行器中属于本账号的本地状态与缓存目录。</li>
         </ul>
@@ -1384,7 +1384,7 @@
           </div>
         </div>
 
-        <!-- PC 端双栏主内容区（左：账号/京东/通知/注销；右：9项小程序定时任务网格） -->
+        <!-- PC 端双栏主内容区（左：账号/京东/通知/注销；右：10项小程序定时任务网格） -->
         <div class="dashboard-grid">
           <div class="col-stack">
             <!-- 左 1. 京东验证与账号详情 -->
@@ -1833,7 +1833,7 @@
       }
     }
 
-    // ── 微信公众号「3DS电影」门禁与 9 项微信小程序定时任务选择（无手动运行） ──
+    // ── 微信公众号「3DS电影」门禁与 10 项微信小程序定时任务选择（无手动运行） ──
     function formatDateYMD(ts) {
       if (!ts || ts <= 0) return '—';
       const d = new Date(ts * 1000);
@@ -2096,7 +2096,7 @@
               </div>
               <div class="gzh-main-col">
                 <div class="gzh-title">
-                  🔒 关注「${escapeHTML(gzhName)}」微信公众号，免费解锁以下 9 项定时任务
+                  🔒 关注「${escapeHTML(gzhName)}」微信公众号，免费解锁以下 ${scripts.length || 10} 项定时任务
                 </div>
                 <ol class="gzh-step-list">
                   <li><span class="gzh-step-num">1</span><span>微信扫描左侧二维码，关注「<strong>${escapeHTML(gzhName)}</strong>」公众号；</span></li>
