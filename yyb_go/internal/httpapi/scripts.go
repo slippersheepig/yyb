@@ -17,7 +17,7 @@ import (
 	"yyb_go/internal/store"
 )
 
-// ── Whitelisted 9 WeChat MiniProgram Automation Scripts (Architecture A2) ──
+// ── Whitelisted 10 WeChat MiniProgram Automation Scripts (Architecture A2) ──
 // Execution runs inside the remote Python worker (AUTORPOST_URL / jdback-main).
 // Users select scripts in /my (gated on following & binding "3DS电影" GZH),
 // never run manually, and receive aggregated WxPusher digests after scheduled waves.
@@ -137,6 +137,17 @@ var scriptCatalog = []ScriptSpec{
 		Hours:       []int{9, 21},
 		Minute:      1,
 		TimeoutSec:  300,
+	},
+	{
+		Key:         "lxxf",
+		Name:        "乐学先锋领鸡蛋",
+		Filename:    "lxxf.py",
+		AppID:       "wx6a227859dbec4a88",
+		Description: "企鹅乐学先锋每日签到、听课领蛋、百万答题抽奖、分享与喂小鸡",
+		CronDesc:    "每天 10:18",
+		Hours:       []int{10},
+		Minute:      18,
+		TimeoutSec:  2100,
 	},
 }
 
@@ -305,6 +316,69 @@ func (a *App) isScriptRunning(key string) bool {
 	return a.runningScripts[key]
 }
 
+func parseLxxfMainRefs(raw string) map[string]bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	lower := strings.ToLower(trimmed)
+	if lower == "off" || lower == "none" || lower == "0" || lower == "false" {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, token := range strings.FieldsFunc(trimmed, func(r rune) bool {
+		return r == ',' || r == ';' || r == '\n' || r == '\r'
+	}) {
+		token = strings.TrimSpace(token)
+		if token != "" {
+			out[token] = true
+		}
+	}
+	return out
+}
+
+func isLxxfMainAccount(acc store.WechatAccount, refs map[string]bool) bool {
+	if len(refs) == 0 {
+		return false
+	}
+	if oid := strings.TrimSpace(acc.OpenID); oid != "" && refs[oid] {
+		return true
+	}
+	if acc.ID > 0 && refs[strconv.FormatInt(acc.ID, 10)] {
+		return true
+	}
+	if acc.Alias != nil {
+		if alias := strings.TrimSpace(*acc.Alias); alias != "" && refs[alias] {
+			return true
+		}
+	}
+	return false
+}
+
+// partitionAccountsForScript separates scout accounts (firstPhase) from locked main
+// account(s) (lastPhase) for "lxxf" so scouts populate the shared daily quiz answer
+// bank completely before the main account runs.
+func partitionAccountsForScript(specKey, rawMainRef string, accounts []store.WechatAccount) (firstPhase, lastPhase []store.WechatAccount) {
+	if specKey != "lxxf" || len(accounts) <= 1 {
+		return accounts, nil
+	}
+	refs := parseLxxfMainRefs(rawMainRef)
+	if len(refs) == 0 {
+		return accounts, nil
+	}
+	for _, acc := range accounts {
+		if isLxxfMainAccount(acc, refs) {
+			lastPhase = append(lastPhase, acc)
+		} else {
+			firstPhase = append(firstPhase, acc)
+		}
+	}
+	if len(firstPhase) == 0 {
+		return lastPhase, nil
+	}
+	return firstPhase, lastPhase
+}
+
 func (a *App) executeScheduledScript(ctx context.Context, spec ScriptSpec, pushImmediate bool) {
 	if strings.TrimSpace(a.cfg.AutopostURL) == "" {
 		return
@@ -328,42 +402,59 @@ func (a *App) executeScheduledScript(ctx context.Context, spec ScriptSpec, pushI
 	if len(accounts) == 0 {
 		return
 	}
-	log.Printf("[scripts] starting scheduled batch %s (%s) for %d eligible account(s)", spec.Key, spec.Name, len(accounts))
 
-	sem := make(chan struct{}, 2)
-	var wg sync.WaitGroup
-	for idx, acc := range accounts {
-		if ctx.Err() != nil {
-			break
-		}
-		if idx > 0 {
-			select {
-			case <-ctx.Done():
-				break
-			case <-time.After(3 * time.Second):
-			}
+	firstPhase, lastPhase := partitionAccountsForScript(spec.Key, a.cfg.LxxfMainRef, accounts)
+	if len(lastPhase) > 0 {
+		log.Printf("[scripts] starting scheduled batch %s (%s) for %d eligible account(s): %d scout(s) first, %d locked main account(s) last",
+			spec.Key, spec.Name, len(accounts), len(firstPhase), len(lastPhase))
+	} else {
+		log.Printf("[scripts] starting scheduled batch %s (%s) for %d eligible account(s)",
+			spec.Key, spec.Name, len(accounts))
+	}
+
+	runPhase := func(phaseAccounts []store.WechatAccount) {
+		sem := make(chan struct{}, 2)
+		var wg sync.WaitGroup
+		for idx, acc := range phaseAccounts {
 			if ctx.Err() != nil {
 				break
 			}
-		}
-		accountCopy := acc
-		sem <- struct{}{}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-
-			runTimeout := time.Duration(spec.TimeoutSec+45) * time.Second
-			runCtx, cancel := context.WithTimeout(ctx, runTimeout)
-			defer cancel()
-
-			entry := a.callScriptRunner(runCtx, spec, &accountCopy)
-			if err := a.db.RecordScriptRunLog(ctx, entry); err != nil {
-				log.Printf("[scripts] record run log failed (%s account=%d): %v", spec.Key, accountCopy.ID, err)
+			if idx > 0 {
+				select {
+				case <-ctx.Done():
+					break
+				case <-time.After(3 * time.Second):
+				}
+				if ctx.Err() != nil {
+					break
+				}
 			}
-		}()
+			accountCopy := acc
+			sem <- struct{}{}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() { <-sem }()
+
+				runTimeout := time.Duration(spec.TimeoutSec+45) * time.Second
+				runCtx, cancel := context.WithTimeout(ctx, runTimeout)
+				defer cancel()
+
+				entry := a.callScriptRunner(runCtx, spec, &accountCopy)
+				if err := a.db.RecordScriptRunLog(ctx, entry); err != nil {
+					log.Printf("[scripts] record run log failed (%s account=%d): %v", spec.Key, accountCopy.ID, err)
+				}
+			}()
+		}
+		wg.Wait()
 	}
-	wg.Wait()
+
+	runPhase(firstPhase)
+	if len(lastPhase) > 0 && ctx.Err() == nil {
+		log.Printf("[scripts] %s: %d scout account(s) finished updating daily answer bank; launching %d locked main account(s) last",
+			spec.Key, len(firstPhase), len(lastPhase))
+		runPhase(lastPhase)
+	}
 	log.Printf("[scripts] finished batch %s (%s)", spec.Key, spec.Name)
 
 	if pushImmediate && ctx.Err() == nil {
