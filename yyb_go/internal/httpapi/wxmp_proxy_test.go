@@ -372,3 +372,57 @@ func TestSiteNoticeCRUDAndAutoHide(t *testing.T) {
 		t.Fatalf("expected public API to return active notice, got %s", recPubShow.Body.String())
 	}
 }
+
+func TestUncheckScriptClearsRunLogsPerAccount(t *testing.T) {
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	ctx := context.Background()
+	alive := "alive"
+	accA, err := db.UpsertAccount(ctx, "oLogClearA", "bufA", nil, nil, nil, nil, nil, &alive)
+	if err != nil {
+		t.Fatalf("upsert A: %v", err)
+	}
+	accB, err := db.UpsertAccount(ctx, "oLogClearB", "bufB", nil, nil, nil, nil, nil, &alive)
+	if err != nil {
+		t.Fatalf("upsert B: %v", err)
+	}
+
+	// Enable fzqd + txbbs for A and txbbs for B, and insert run logs for each.
+	_ = db.SetUserScriptPrefs(ctx, accA.ID, map[string]bool{"fzqd": true, "txbbs": true})
+	_ = db.SetUserScriptPrefs(ctx, accB.ID, map[string]bool{"txbbs": true})
+	now := time.Now().Unix()
+	_ = db.RecordScriptRunLog(ctx, store.ScriptRunLog{WechatAccountID: accA.ID, ScriptKey: "fzqd", Status: "ok", Summary: "A fzqd ok", StartedAt: now, FinishedAt: now})
+	_ = db.RecordScriptRunLog(ctx, store.ScriptRunLog{WechatAccountID: accA.ID, ScriptKey: "txbbs", Status: "error", Summary: "A txbbs err", StartedAt: now, FinishedAt: now})
+	_ = db.RecordScriptRunLog(ctx, store.ScriptRunLog{WechatAccountID: accB.ID, ScriptKey: "txbbs", Status: "ok", Summary: "B txbbs ok", StartedAt: now, FinishedAt: now})
+
+	// User A unchecks txbbs while keeping fzqd enabled.
+	cleared, err := db.SetUserScriptPrefsWithStats(ctx, accA.ID, map[string]bool{"fzqd": true, "txbbs": false})
+	if err != nil {
+		t.Fatalf("SetUserScriptPrefsWithStats: %v", err)
+	}
+	if cleared != 1 {
+		t.Fatalf("expected 1 cleared log for A's txbbs, got %d", cleared)
+	}
+
+	runsA, _ := db.GetLatestScriptRunsForAccount(ctx, accA.ID)
+	if _, exists := runsA["txbbs"]; exists {
+		t.Fatalf("expected A's txbbs run log to be deleted")
+	}
+	if _, exists := runsA["fzqd"]; !exists {
+		t.Fatalf("expected A's fzqd run log to remain intact")
+	}
+	runsB, _ := db.GetLatestScriptRunsForAccount(ctx, accB.ID)
+	if _, exists := runsB["txbbs"]; !exists {
+		t.Fatalf("expected B's txbbs run log to remain untouched")
+	}
+	unpushed, _ := db.ListUnpushedScriptRunLogs(ctx)
+	for _, r := range unpushed {
+		if r.WechatAccountID == accA.ID && r.ScriptKey == "txbbs" {
+			t.Fatalf("unchecked script log must not stay in unpushed digest queue")
+		}
+	}
+}
