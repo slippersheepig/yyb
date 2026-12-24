@@ -1958,3 +1958,70 @@ func (db *DB) SetGlobalDisabledScripts(ctx context.Context, disabled map[string]
 	)
 	return err
 }
+
+// SiteNotice represents the admin-configurable temporary announcement banner
+// displayed on the QR scan homepage (/) and user center (/my).
+type SiteNotice struct {
+	Enabled   bool   `json:"enabled"`
+	Level     string `json:"level"`
+	Title     string `json:"title"`
+	Content   string `json:"content"`
+	UpdatedAt int64  `json:"updated_at"`
+}
+
+func (n SiteNotice) IsActive() bool {
+	return n.Enabled && strings.TrimSpace(n.Content) != ""
+}
+
+func NormalizeSiteNotice(n SiteNotice) SiteNotice {
+	switch strings.ToLower(strings.TrimSpace(n.Level)) {
+	case "info", "warn", "danger", "success":
+		n.Level = strings.ToLower(strings.TrimSpace(n.Level))
+	default:
+		n.Level = "warn"
+	}
+	n.Title = strings.TrimSpace(n.Title)
+	if r := []rune(n.Title); len(r) > 40 {
+		n.Title = string(r[:40])
+	}
+	n.Content = strings.TrimSpace(strings.ReplaceAll(n.Content, "\r\n", "\n"))
+	if r := []rune(n.Content); len(r) > 600 {
+		n.Content = string(r[:600])
+	}
+	return n
+}
+
+func (db *DB) GetSiteNotice(ctx context.Context) (SiteNotice, error) {
+	out := SiteNotice{Level: "warn"}
+	var raw string
+	var updatedAt int64
+	err := db.sql.QueryRowContext(ctx, "SELECT value, updated_at FROM app_settings WHERE key='site_notice'").Scan(&raw, &updatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	_ = json.Unmarshal([]byte(raw), &out)
+	out = NormalizeSiteNotice(out)
+	if out.UpdatedAt == 0 {
+		out.UpdatedAt = updatedAt
+	}
+	return out, nil
+}
+
+func (db *DB) SetSiteNotice(ctx context.Context, n SiteNotice) (SiteNotice, error) {
+	clean := NormalizeSiteNotice(n)
+	now := time.Now().Unix()
+	clean.UpdatedAt = now
+	raw, err := json.Marshal(clean)
+	if err != nil {
+		return clean, err
+	}
+	_, err = db.sql.ExecContext(ctx,
+		`INSERT INTO app_settings(key, value, updated_at) VALUES('site_notice', ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`,
+		string(raw), now,
+	)
+	return clean, err
+}
