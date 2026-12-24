@@ -319,3 +319,56 @@ func TestShareMetadataAndRootIcons(t *testing.T) {
 		}
 	}
 }
+
+func TestSiteNoticeCRUDAndAutoHide(t *testing.T) {
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	app := &App{db: db}
+
+	// 1. Default unset -> public API returns active=false
+	rec0 := httptest.NewRecorder()
+	app.handleSiteNotice(rec0, httptest.NewRequest(http.MethodGet, "/api/site-notice", nil))
+	if rec0.Code != http.StatusOK || !strings.Contains(rec0.Body.String(), `"active":false`) {
+		t.Fatalf("expected active=false initially, got %d %s", rec0.Code, rec0.Body.String())
+	}
+
+	// 2. Enabled=true with blank content -> auto-hidden (active=false)
+	recBlank := httptest.NewRecorder()
+	app.handleAdminNotice(recBlank, httptest.NewRequest(http.MethodPut, "/api/admin/notice", strings.NewReader(`{"enabled":true,"level":"warn","title":"公告","content":"   \n  "}`)))
+	if recBlank.Code != http.StatusOK || !strings.Contains(recBlank.Body.String(), `"active":false`) {
+		t.Fatalf("expected active=false when content empty, got %d %s", recBlank.Code, recBlank.Body.String())
+	}
+
+	// 3. Enabled=false with draft content -> hidden on public API (no draft leak), visible on admin API
+	recDraft := httptest.NewRecorder()
+	app.handleAdminNotice(recDraft, httptest.NewRequest(http.MethodPut, "/api/admin/notice", strings.NewReader(`{"enabled":false,"level":"danger","title":"内部草稿","content":"尚未发布的通知"}`)))
+	if recDraft.Code != http.StatusOK || !strings.Contains(recDraft.Body.String(), `"active":false`) {
+		t.Fatalf("expected active=false when disabled, got %d %s", recDraft.Code, recDraft.Body.String())
+	}
+	recPubHidden := httptest.NewRecorder()
+	app.handleSiteNotice(recPubHidden, httptest.NewRequest(http.MethodGet, "/api/site-notice", nil))
+	if strings.Contains(recPubHidden.Body.String(), "尚未发布的通知") || !strings.Contains(recPubHidden.Body.String(), `"active":false`) {
+		t.Fatalf("disabled draft must stay hidden on public API, got %s", recPubHidden.Body.String())
+	}
+	recAdminDraft := httptest.NewRecorder()
+	app.handleAdminNotice(recAdminDraft, httptest.NewRequest(http.MethodGet, "/api/admin/notice", nil))
+	if !strings.Contains(recAdminDraft.Body.String(), "尚未发布的通知") {
+		t.Fatalf("admin GET must preserve disabled draft, got %s", recAdminDraft.Body.String())
+	}
+
+	// 4. Enabled=true with valid content -> active=true on public API
+	recActive := httptest.NewRecorder()
+	app.handleAdminNotice(recActive, httptest.NewRequest(http.MethodPut, "/api/admin/notice", strings.NewReader(`{"enabled":true,"level":"warn","title":"系统维护","content":"今晚 23:00 升级维护 10 分钟"}`)))
+	if recActive.Code != http.StatusOK || !strings.Contains(recActive.Body.String(), `"active":true`) {
+		t.Fatalf("expected active=true after enable, got %d %s", recActive.Code, recActive.Body.String())
+	}
+	recPubShow := httptest.NewRecorder()
+	app.handleSiteNotice(recPubShow, httptest.NewRequest(http.MethodGet, "/api/site-notice", nil))
+	if !strings.Contains(recPubShow.Body.String(), `"active":true`) || !strings.Contains(recPubShow.Body.String(), "今晚 23:00 升级维护 10 分钟") {
+		t.Fatalf("expected public API to return active notice, got %s", recPubShow.Body.String())
+	}
+}
