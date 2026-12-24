@@ -153,12 +153,233 @@
       padding: 26px 22px 48px;
       transition: background-color 0.25s ease, color 0.25s ease;
     }
-    .page-wrap {
+    .page-shell {
       width: 100%;
       max-width: 1120px;
       display: flex;
       flex-direction: column;
+      gap: 16px;
+    }
+    .page-wrap {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
       gap: 20px;
+    }
+
+    /* Site Temporary Announcement Banner */
+    .site-notice-slot { display: none; }
+    .site-notice-slot.show { display: block; }
+    .site-notice {
+      position: relative;
+      display: flex;
+      align-items: flex-start;
+      gap: 13px;
+      padding: 13px 16px 13px 19px;
+      border-radius: 14px;
+      border: 1px solid var(--sn-border);
+      background: var(--sn-bg);
+      color: var(--sn-ink);
+      box-shadow: var(--sn-shadow);
+      overflow: hidden;
+      animation: snSlideIn 0.28s ease-out;
+    }
+    .site-notice::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 4.5px;
+      background: var(--sn-accent);
+    }
+    .site-notice.level-warn {
+      --sn-accent: linear-gradient(180deg, #f59e0b, #ea580c);
+      --sn-bg: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
+      --sn-border: #fcd34d;
+      --sn-ink: #78350f;
+      --sn-pill-bg: #d97706;
+      --sn-pill-ink: #ffffff;
+      --sn-icon-bg: rgba(245, 158, 11, 0.16);
+      --sn-icon-color: #d97706;
+      --sn-dot: #f59e0b;
+      --sn-shadow: 0 6px 20px rgba(245, 158, 11, 0.14);
+    }
+    .site-notice.level-info {
+      --sn-accent: linear-gradient(180deg, #2563eb, #4f46e5);
+      --sn-bg: linear-gradient(135deg, #eff6ff 0%, #eef2ff 100%);
+      --sn-border: #93c5fd;
+      --sn-ink: #1e3a8a;
+      --sn-pill-bg: #2563eb;
+      --sn-pill-ink: #ffffff;
+      --sn-icon-bg: rgba(37, 99, 235, 0.14);
+      --sn-icon-color: #2563eb;
+      --sn-dot: #3b82f6;
+      --sn-shadow: 0 6px 20px rgba(37, 99, 235, 0.12);
+    }
+    .site-notice.level-danger {
+      --sn-accent: linear-gradient(180deg, #ef4444, #dc2626);
+      --sn-bg: linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%);
+      --sn-border: #fca5a5;
+      --sn-ink: #7f1d1d;
+      --sn-pill-bg: #dc2626;
+      --sn-pill-ink: #ffffff;
+      --sn-icon-bg: rgba(239, 68, 68, 0.14);
+      --sn-icon-color: #dc2626;
+      --sn-dot: #ef4444;
+      --sn-shadow: 0 6px 20px rgba(239, 68, 68, 0.14);
+    }
+    .site-notice.level-success {
+      --sn-accent: linear-gradient(180deg, #10b981, #059669);
+      --sn-bg: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%);
+      --sn-border: #6ee7b7;
+      --sn-ink: #064e3b;
+      --sn-pill-bg: #059669;
+      --sn-pill-ink: #ffffff;
+      --sn-icon-bg: rgba(16, 185, 129, 0.15);
+      --sn-icon-color: #059669;
+      --sn-dot: #10b981;
+      --sn-shadow: 0 6px 20px rgba(16, 185, 129, 0.13);
+    }
+    html[data-theme="dark"] .site-notice.level-warn {
+      --sn-accent: linear-gradient(180deg, #fbbf24, #f97316);
+      --sn-bg: linear-gradient(135deg, rgba(245, 158, 11, 0.18) 0%, rgba(234, 88, 12, 0.10) 100%), #1e293b;
+      --sn-border: rgba(251, 191, 36, 0.42);
+      --sn-ink: #fef3c7;
+      --sn-pill-bg: #f59e0b;
+      --sn-pill-ink: #111827;
+      --sn-icon-bg: rgba(251, 191, 36, 0.18);
+      --sn-icon-color: #fbbf24;
+      --sn-dot: #fbbf24;
+      --sn-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+    }
+    html[data-theme="dark"] .site-notice.level-info {
+      --sn-accent: linear-gradient(180deg, #60a5fa, #818cf8);
+      --sn-bg: linear-gradient(135deg, rgba(59, 130, 246, 0.19) 0%, rgba(99, 102, 241, 0.12) 100%), #1e293b;
+      --sn-border: rgba(96, 165, 250, 0.42);
+      --sn-ink: #dbeafe;
+      --sn-pill-bg: #3b82f6;
+      --sn-pill-ink: #ffffff;
+      --sn-icon-bg: rgba(96, 165, 250, 0.18);
+      --sn-icon-color: #60a5fa;
+      --sn-dot: #60a5fa;
+      --sn-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+    }
+    html[data-theme="dark"] .site-notice.level-danger {
+      --sn-accent: linear-gradient(180deg, #f87171, #ef4444);
+      --sn-bg: linear-gradient(135deg, rgba(239, 68, 68, 0.20) 0%, rgba(220, 38, 38, 0.11) 100%), #1e293b;
+      --sn-border: rgba(248, 113, 113, 0.44);
+      --sn-ink: #fee2e2;
+      --sn-pill-bg: #ef4444;
+      --sn-pill-ink: #ffffff;
+      --sn-icon-bg: rgba(248, 113, 113, 0.18);
+      --sn-icon-color: #f87171;
+      --sn-dot: #f87171;
+      --sn-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+    }
+    html[data-theme="dark"] .site-notice.level-success {
+      --sn-accent: linear-gradient(180deg, #34d399, #10b981);
+      --sn-bg: linear-gradient(135deg, rgba(16, 185, 129, 0.18) 0%, rgba(5, 150, 105, 0.10) 100%), #1e293b;
+      --sn-border: rgba(52, 211, 153, 0.40);
+      --sn-ink: #d1fae5;
+      --sn-pill-bg: #10b981;
+      --sn-pill-ink: #052e16;
+      --sn-icon-bg: rgba(52, 211, 153, 0.18);
+      --sn-icon-color: #34d399;
+      --sn-dot: #34d399;
+      --sn-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+    }
+    .sn-icon-wrap {
+      position: relative;
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: var(--sn-icon-bg);
+      color: var(--sn-icon-color);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .sn-icon-wrap svg { width: 18px; height: 18px; }
+    .sn-pulse {
+      position: absolute;
+      top: -2px;
+      right: -2px;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--sn-dot);
+    }
+    .sn-pulse::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      background: var(--sn-dot);
+      animation: snPulse 2s ease-in-out infinite;
+    }
+    .sn-body {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 6px 10px;
+      line-height: 1.6;
+    }
+    .sn-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 9px;
+      border-radius: 6px;
+      background: var(--sn-pill-bg);
+      color: var(--sn-pill-ink);
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .sn-text {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--sn-ink);
+      white-space: pre-line;
+      word-break: break-word;
+    }
+    .sn-link {
+      color: inherit;
+      font-weight: 700;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+    .sn-close {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      border: none;
+      background: transparent;
+      color: var(--sn-ink);
+      opacity: 0.6;
+      font-size: 18px;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: opacity 0.2s, background 0.2s;
+    }
+    .sn-close:hover { opacity: 1; background: rgba(127, 127, 127, 0.14); }
+    @keyframes snSlideIn {
+      from { opacity: 0; transform: translateY(-6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes snPulse {
+      0%, 100% { transform: scale(1); opacity: 0.85; }
+      50% { transform: scale(1.85); opacity: 0; }
     }
     .dashboard-grid {
       display: grid;
@@ -1030,7 +1251,7 @@
     .btn-danger-solid:hover { opacity: 0.92; }
 
     @media (max-width: 960px) {
-      .page-wrap { max-width: 720px; }
+      .page-shell { max-width: 720px; }
       .dashboard-grid { grid-template-columns: 1fr; }
       .quick-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .qm-item:nth-child(2) { border-right: none; }
@@ -1039,6 +1260,9 @@
 
     @media (max-width: 640px) {
       body { padding: 12px 10px 30px; }
+      .site-notice { padding: 11px 12px 11px 15px; gap: 10px; }
+      .sn-icon-wrap { width: 30px; height: 30px; }
+      .sn-text { font-size: 13px; }
       .hero-header { padding: 18px 16px; flex-direction: column; align-items: stretch; }
       .hero-actions { justify-content: flex-start; }
       .quick-metrics { grid-template-columns: 1fr; }
@@ -1076,8 +1300,11 @@
   </script>
 </head>
 <body>
-  <div class="page-wrap" id="pageWrap">
-    <div class="card loading-card" id="loadingBox">正在加载账号详情…</div>
+  <div class="page-shell">
+    <div class="site-notice-slot" id="siteNoticeSlot" role="status" aria-live="polite"></div>
+    <div class="page-wrap" id="pageWrap">
+      <div class="card loading-card" id="loadingBox">正在加载账号详情…</div>
+    </div>
   </div>
 
   <!-- 自助注销账号二次确认弹窗 -->
@@ -2278,11 +2505,81 @@
       }
     }
 
+    // ── 站点临时通知条（未启用或内容为空时自动隐藏） ──
+    const NOTICE_META = {
+      warn: {
+        label: '重要提醒',
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>'
+      },
+      info: {
+        label: '临时公告',
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>'
+      },
+      danger: {
+        label: '紧急通知',
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>'
+      },
+      success: {
+        label: '更新通知',
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>'
+      }
+    };
+
+    function formatNoticeText(text) {
+      const escaped = escapeHTML(text || '');
+      return escaped.replace(/(https?:\/\/[^\s<>"'，。！？；：、（）【】《》「」『』“”‘’]+)/g, (match) => {
+        const cleanUrl = match.replace(/[.,!?;:)\]]+$/, '');
+        const tail = match.slice(cleanUrl.length);
+        return `<a class="sn-link" href="${cleanUrl}" target="_blank" rel="noopener noreferrer">${cleanUrl}</a>${tail}`;
+      });
+    }
+
+    function dismissSiteNotice(ver) {
+      const slot = $('siteNoticeSlot');
+      if (slot) {
+        slot.classList.remove('show');
+        slot.innerHTML = '';
+      }
+      try { sessionStorage.setItem('yyb_notice_dismissed', String(ver || '1')); } catch {}
+    }
+
+    async function loadSiteNotice() {
+      const slot = $('siteNoticeSlot');
+      if (!slot) return;
+      try {
+        const d = await api('GET', '/api/site-notice');
+        if (!d || !d.active || !String(d.content || '').trim()) {
+          slot.classList.remove('show');
+          slot.innerHTML = '';
+          return;
+        }
+        const ver = String(d.updated_at || '');
+        try {
+          if (ver && sessionStorage.getItem('yyb_notice_dismissed') === ver) return;
+        } catch {}
+        const lvl = NOTICE_META[d.level] ? d.level : 'warn';
+        const meta = NOTICE_META[lvl];
+        const tag = String(d.title || '').trim() || meta.label;
+        slot.innerHTML = `
+          <div class="site-notice level-${lvl}">
+            <div class="sn-icon-wrap" aria-hidden="true">${meta.icon}<span class="sn-pulse"></span></div>
+            <div class="sn-body">
+              <span class="sn-tag">${escapeHTML(tag)}</span>
+              <div class="sn-text">${formatNoticeText(d.content)}</div>
+            </div>
+            <button class="sn-close" type="button" title="本次访问暂不显示" aria-label="关闭通知" onclick="dismissSiteNotice('${escapeHTML(ver)}')">&times;</button>
+          </div>
+        `;
+        slot.classList.add('show');
+      } catch {}
+    }
+
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') closeDeleteModal();
     });
 
     window.addEventListener('beforeunload', stopWxPusherTimers);
+    loadSiteNotice();
     loadMyStatus();
   </script>
 </body>
