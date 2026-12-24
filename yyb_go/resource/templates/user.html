@@ -2208,7 +2208,8 @@
       if (btn) { btn.disabled = true; btn.textContent = '正在保存…'; }
       try {
         const res = await api('PUT', '/api/my/scripts', { prefs: _scriptDraft });
-        showToast(`✅ 已保存（已勾选 ${res.enabled_count ?? 0} 项定时任务）`);
+        const clearedNote = (res.cleared_logs && res.cleared_logs > 0) ? '，已清空取消项的历史日志' : '';
+        showToast(`✅ 已保存（已勾选 ${res.enabled_count ?? 0} 项定时任务${clearedNote}）`);
         await loadMyScripts(true);
       } catch (e) {
         showToast('保存失败：' + (e.message || '请先关注公众号'), true);
