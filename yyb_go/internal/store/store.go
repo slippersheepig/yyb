@@ -1712,12 +1712,20 @@ func (db *DB) GetUserScriptPrefs(ctx context.Context, accountID int64) (map[stri
 }
 
 func (db *DB) SetUserScriptPrefs(ctx context.Context, accountID int64, prefs map[string]bool) error {
+	_, err := db.SetUserScriptPrefsWithStats(ctx, accountID, prefs)
+	return err
+}
+
+// SetUserScriptPrefsWithStats updates a user's script selections and atomically clears
+// historical run logs (including unpushed digest entries) for any script set to disabled.
+func (db *DB) SetUserScriptPrefsWithStats(ctx context.Context, accountID int64, prefs map[string]bool) (int64, error) {
 	tx, err := db.sql.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer tx.Rollback()
 	now := time.Now().Unix()
+	var clearedLogs int64
 	for key, enabled := range prefs {
 		v := int64(0)
 		if enabled {
@@ -1729,10 +1737,25 @@ func (db *DB) SetUserScriptPrefs(ctx context.Context, accountID int64, prefs map
 			 ON CONFLICT(wechat_account_id, script_key) DO UPDATE SET enabled=excluded.enabled, updated_at=excluded.updated_at`,
 			accountID, key, v, now,
 		); err != nil {
-			return err
+			return 0, err
+		}
+		if !enabled {
+			res, err := tx.ExecContext(ctx,
+				`DELETE FROM script_run_logs WHERE wechat_account_id=? AND script_key=?`,
+				accountID, key,
+			)
+			if err != nil {
+				return 0, err
+			}
+			if n, err := res.RowsAffected(); err == nil {
+				clearedLogs += n
+			}
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return clearedLogs, nil
 }
 
 // ListEligibleAccountsForScript returns accounts that have enabled scriptKey,
