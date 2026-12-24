@@ -388,7 +388,301 @@
     .toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
     .toast.error { background: #dc2626; }
 
+    /* Admin Site Notice Editor & Live Preview */
+    .notice-editor-body {
+      padding: 18px 20px 20px;
+      display: none;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .notice-editor-body.open { display: flex; }
+    .notice-form-row {
+      display: grid;
+      grid-template-columns: 1fr 260px;
+      gap: 14px;
+      align-items: start;
+    }
+    .notice-field label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink-sub);
+      margin-bottom: 6px;
+    }
+    .notice-input, .notice-textarea {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card-soft);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 13.5px;
+      line-height: 1.55;
+      outline: none;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    .notice-textarea { min-height: 82px; resize: vertical; }
+    .notice-input:focus, .notice-textarea:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px var(--primary-soft);
+    }
+    .level-picker {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .level-opt {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 9px;
+      border: 1.5px solid var(--border);
+      background: var(--card-soft);
+      color: var(--ink-sub);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.18s;
+    }
+    .level-opt:hover { border-color: var(--primary); }
+    .level-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+    .level-opt[data-level="warn"].active { border-color: #f59e0b; background: var(--warn-soft); color: var(--warn); }
+    .level-opt[data-level="info"].active { border-color: #3b82f6; background: var(--primary-soft); color: var(--primary); }
+    .level-opt[data-level="danger"].active { border-color: #ef4444; background: var(--danger-soft); color: var(--danger); }
+    .level-opt[data-level="success"].active { border-color: #10b981; background: var(--success-soft); color: var(--success); }
+    .switch-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+      cursor: pointer;
+      user-select: none;
+    }
+    .adm-switch {
+      position: relative;
+      display: inline-block;
+      width: 42px;
+      height: 23px;
+    }
+    .adm-switch input { opacity: 0; width: 0; height: 0; }
+    .adm-switch-track {
+      position: absolute;
+      inset: 0;
+      border-radius: 999px;
+      background: var(--border);
+      transition: background 0.2s;
+    }
+    .adm-switch-track::before {
+      content: "";
+      position: absolute;
+      width: 17px;
+      height: 17px;
+      left: 3px;
+      top: 3px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+      transition: transform 0.2s;
+    }
+    .adm-switch input:checked + .adm-switch-track { background: var(--primary); }
+    .adm-switch input:checked + .adm-switch-track::before { transform: translateX(19px); }
+    .notice-preview-wrap {
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--card-soft);
+      border: 1px dashed var(--border);
+    }
+    .notice-preview-cap {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 9px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .notice-actions-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    /* Live Preview Styles matching scan.html & user.html */
+    .site-notice {
+      position: relative;
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 12px 15px 12px 18px;
+      border-radius: 13px;
+      border: 1px solid var(--sn-border);
+      background: var(--sn-bg);
+      color: var(--sn-ink);
+      overflow: hidden;
+    }
+    .site-notice::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 4.5px;
+      background: var(--sn-accent);
+    }
+    .site-notice.level-warn {
+      --sn-accent: linear-gradient(180deg, #f59e0b, #ea580c);
+      --sn-bg: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
+      --sn-border: #fcd34d;
+      --sn-ink: #78350f;
+      --sn-pill-bg: #d97706;
+      --sn-pill-ink: #ffffff;
+      --sn-icon-bg: rgba(245, 158, 11, 0.16);
+      --sn-icon-color: #d97706;
+      --sn-dot: #f59e0b;
+    }
+    .site-notice.level-info {
+      --sn-accent: linear-gradient(180deg, #2563eb, #4f46e5);
+      --sn-bg: linear-gradient(135deg, #eff6ff 0%, #eef2ff 100%);
+      --sn-border: #93c5fd;
+      --sn-ink: #1e3a8a;
+      --sn-pill-bg: #2563eb;
+      --sn-pill-ink: #ffffff;
+      --sn-icon-bg: rgba(37, 99, 235, 0.14);
+      --sn-icon-color: #2563eb;
+      --sn-dot: #3b82f6;
+    }
+    .site-notice.level-danger {
+      --sn-accent: linear-gradient(180deg, #ef4444, #dc2626);
+      --sn-bg: linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%);
+      --sn-border: #fca5a5;
+      --sn-ink: #7f1d1d;
+      --sn-pill-bg: #dc2626;
+      --sn-pill-ink: #ffffff;
+      --sn-icon-bg: rgba(239, 68, 68, 0.14);
+      --sn-icon-color: #dc2626;
+      --sn-dot: #ef4444;
+    }
+    .site-notice.level-success {
+      --sn-accent: linear-gradient(180deg, #10b981, #059669);
+      --sn-bg: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%);
+      --sn-border: #6ee7b7;
+      --sn-ink: #064e3b;
+      --sn-pill-bg: #059669;
+      --sn-pill-ink: #ffffff;
+      --sn-icon-bg: rgba(16, 185, 129, 0.15);
+      --sn-icon-color: #059669;
+      --sn-dot: #10b981;
+    }
+    html[data-theme="dark"] .site-notice.level-warn {
+      --sn-accent: linear-gradient(180deg, #fbbf24, #f97316);
+      --sn-bg: linear-gradient(135deg, rgba(245, 158, 11, 0.18) 0%, rgba(234, 88, 12, 0.10) 100%), #1e293b;
+      --sn-border: rgba(251, 191, 36, 0.42);
+      --sn-ink: #fef3c7;
+      --sn-pill-bg: #f59e0b;
+      --sn-pill-ink: #111827;
+      --sn-icon-bg: rgba(251, 191, 36, 0.18);
+      --sn-icon-color: #fbbf24;
+      --sn-dot: #fbbf24;
+    }
+    html[data-theme="dark"] .site-notice.level-info {
+      --sn-accent: linear-gradient(180deg, #60a5fa, #818cf8);
+      --sn-bg: linear-gradient(135deg, rgba(59, 130, 246, 0.19) 0%, rgba(99, 102, 241, 0.12) 100%), #1e293b;
+      --sn-border: rgba(96, 165, 250, 0.42);
+      --sn-ink: #dbeafe;
+      --sn-pill-bg: #3b82f6;
+      --sn-pill-ink: #ffffff;
+      --sn-icon-bg: rgba(96, 165, 250, 0.18);
+      --sn-icon-color: #60a5fa;
+      --sn-dot: #60a5fa;
+    }
+    html[data-theme="dark"] .site-notice.level-danger {
+      --sn-accent: linear-gradient(180deg, #f87171, #ef4444);
+      --sn-bg: linear-gradient(135deg, rgba(239, 68, 68, 0.20) 0%, rgba(220, 38, 38, 0.11) 100%), #1e293b;
+      --sn-border: rgba(248, 113, 113, 0.44);
+      --sn-ink: #fee2e2;
+      --sn-pill-bg: #ef4444;
+      --sn-pill-ink: #ffffff;
+      --sn-icon-bg: rgba(248, 113, 113, 0.18);
+      --sn-icon-color: #f87171;
+      --sn-dot: #f87171;
+    }
+    html[data-theme="dark"] .site-notice.level-success {
+      --sn-accent: linear-gradient(180deg, #34d399, #10b981);
+      --sn-bg: linear-gradient(135deg, rgba(16, 185, 129, 0.18) 0%, rgba(5, 150, 105, 0.10) 100%), #1e293b;
+      --sn-border: rgba(52, 211, 153, 0.40);
+      --sn-ink: #d1fae5;
+      --sn-pill-bg: #10b981;
+      --sn-pill-ink: #052e16;
+      --sn-icon-bg: rgba(52, 211, 153, 0.18);
+      --sn-icon-color: #34d399;
+      --sn-dot: #34d399;
+    }
+    .sn-icon-wrap {
+      position: relative;
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      background: var(--sn-icon-bg);
+      color: var(--sn-icon-color);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .sn-icon-wrap svg { width: 17px; height: 17px; }
+    .sn-pulse {
+      position: absolute;
+      top: -2px;
+      right: -2px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--sn-dot);
+    }
+    .sn-body {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 6px 10px;
+      line-height: 1.58;
+    }
+    .sn-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--sn-pill-bg);
+      color: var(--sn-pill-ink);
+      font-size: 11.5px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .sn-text {
+      font-size: 13.3px;
+      font-weight: 500;
+      color: var(--sn-ink);
+      white-space: pre-line;
+      word-break: break-word;
+    }
+    .sn-link {
+      color: inherit;
+      font-weight: 700;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+
     @media (max-width: 768px) {
+      .notice-form-row { grid-template-columns: 1fr; }
       .container { padding: 16px 14px 32px; }
       .topbar-inner { padding: 0 14px; }
       .stats-grid { grid-template-columns: repeat(2, 1fr); }
@@ -444,6 +738,68 @@
       <div class="stat-card">
         <span class="s-label">已验证「3DS电影」</span>
         <span class="s-val" id="gzhCount" style="color:var(--success)">-</span>
+      </div>
+    </section>
+
+    <section class="panel" style="margin-bottom:20px" id="noticePanel">
+      <div class="panel-toolbar" style="border-bottom:none">
+        <div class="toolbar-left" style="flex-wrap:wrap;gap:10px;min-width:0">
+          <strong style="font-size:15px">📢 站点临时通知条</strong>
+          <span id="noticeStatusBadge" class="badge badge-muted">加载中…</span>
+          <span id="noticeSnippet" style="font-size:12.5px;color:var(--muted);max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+        </div>
+        <div class="toolbar-right">
+          <label class="switch-inline" title="开关扫码首页与用户页的临时通知条">
+            <span class="adm-switch">
+              <input type="checkbox" id="noticeEnabledToggle" onchange="onNoticeQuickToggle()">
+              <span class="adm-switch-track"></span>
+            </span>
+            <span>启用展示</span>
+          </label>
+          <button class="btn btn-outline btn-sm" id="noticeExpandBtn" type="button" onclick="toggleNoticeEditor()">✏️ 编辑通知</button>
+        </div>
+      </div>
+
+      <div class="notice-editor-body" id="noticeEditorBody">
+        <div class="notice-form-row">
+          <div class="notice-field">
+            <label>通知样式风格</label>
+            <div class="level-picker" id="noticeLevelPicker">
+              <button class="level-opt active" type="button" data-level="warn" onclick="selectNoticeLevel('warn')"><span class="level-dot" style="background:#f59e0b"></span>重要提醒（琥珀黄）</button>
+              <button class="level-opt" type="button" data-level="info" onclick="selectNoticeLevel('info')"><span class="level-dot" style="background:#3b82f6"></span>常规公告（品牌蓝）</button>
+              <button class="level-opt" type="button" data-level="danger" onclick="selectNoticeLevel('danger')"><span class="level-dot" style="background:#ef4444"></span>紧急通知（警示红）</button>
+              <button class="level-opt" type="button" data-level="success" onclick="selectNoticeLevel('success')"><span class="level-dot" style="background:#10b981"></span>更新好消息（翡翠绿）</button>
+            </div>
+          </div>
+          <div class="notice-field">
+            <label for="noticeTitleInput"><span>左侧短标签（选填）</span><span style="font-weight:400;color:var(--muted)">留空用默认</span></label>
+            <input class="notice-input" id="noticeTitleInput" type="text" maxlength="40" placeholder="例如：系统维护 / 临时通知" oninput="renderNoticePreview()">
+          </div>
+        </div>
+
+        <div class="notice-field">
+          <label for="noticeContentInput">
+            <span>通知正文（扫码首页 &amp; 用户页同步显示，支持换行与 https:// 链接；留空则自动隐藏）</span>
+            <span id="noticeCharCount" style="font-weight:400;color:var(--muted)">0 / 600</span>
+          </label>
+          <textarea class="notice-textarea" id="noticeContentInput" maxlength="600" placeholder="请输入要向用户展示的临时公告内容，例如：今晚 23:00-23:10 服务维护，期间暂无法扫码授权，敬请谅解。" oninput="renderNoticePreview()"></textarea>
+        </div>
+
+        <div class="notice-preview-wrap">
+          <div class="notice-preview-cap">
+            <span>👀 实时展示预览（与扫码首页 / 用户页完全一致）</span>
+            <span id="noticePreviewState" style="font-weight:500"></span>
+          </div>
+          <div id="noticeLivePreview"></div>
+        </div>
+
+        <div class="notice-actions-bar">
+          <span id="noticeUpdatedHint" style="font-size:12px;color:var(--muted)"></span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-outline btn-sm" type="button" onclick="clearAndHideNotice()">清空并隐藏</button>
+            <button class="btn btn-primary btn-sm" id="saveNoticeBtn" type="button" onclick="saveAdminNotice()">💾 保存并立即生效</button>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -998,7 +1354,189 @@
       }
     }
 
+    // ── 站点临时通知条管理（实时预览 & 立即同步生效） ──
+    const NOTICE_META = {
+      warn: {
+        label: '重要提醒',
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>'
+      },
+      info: {
+        label: '临时公告',
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>'
+      },
+      danger: {
+        label: '紧急通知',
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>'
+      },
+      success: {
+        label: '更新通知',
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>'
+      }
+    };
+    let _noticeLevel = 'warn';
+    let _noticeEditorOpen = false;
+
+    function formatNoticeText(text) {
+      const escaped = escapeHTML(text || '');
+      return escaped.replace(/(https?:\/\/[^\s<>"'，。！？；：、（）【】《》「」『』“”‘’]+)/g, (match) => {
+        const cleanUrl = match.replace(/[.,!?;:)\]]+$/, '');
+        const tail = match.slice(cleanUrl.length);
+        return `<a class="sn-link" href="${cleanUrl}" target="_blank" rel="noopener noreferrer">${cleanUrl}</a>${tail}`;
+      });
+    }
+
+    function toggleNoticeEditor(forceState) {
+      const body = $('noticeEditorBody');
+      const btn = $('noticeExpandBtn');
+      const toolbar = $('noticePanel') ? $('noticePanel').querySelector('.panel-toolbar') : null;
+      if (!body) return;
+      _noticeEditorOpen = typeof forceState === 'boolean' ? forceState : !_noticeEditorOpen;
+      body.classList.toggle('open', _noticeEditorOpen);
+      if (toolbar) toolbar.style.borderBottom = _noticeEditorOpen ? '1px solid var(--border)' : 'none';
+      if (btn) btn.textContent = _noticeEditorOpen ? '收起编辑' : '✏️ 编辑通知';
+      if (_noticeEditorOpen) renderNoticePreview();
+    }
+
+    function selectNoticeLevel(level) {
+      _noticeLevel = NOTICE_META[level] ? level : 'warn';
+      const picker = $('noticeLevelPicker');
+      if (picker) {
+        picker.querySelectorAll('.level-opt').forEach(el => {
+          el.classList.toggle('active', el.getAttribute('data-level') === _noticeLevel);
+        });
+      }
+      renderNoticePreview();
+    }
+
+    function renderNoticePreview() {
+      const enabled = Boolean($('noticeEnabledToggle') && $('noticeEnabledToggle').checked);
+      const title = ($('noticeTitleInput') ? $('noticeTitleInput').value : '').trim();
+      const content = ($('noticeContentInput') ? $('noticeContentInput').value : '').trim();
+      const counter = $('noticeCharCount');
+      if (counter) counter.textContent = `${($('noticeContentInput') ? $('noticeContentInput').value.length : 0)} / 600`;
+
+      const preview = $('noticeLivePreview');
+      const stateEl = $('noticePreviewState');
+      if (!preview) return;
+
+      const meta = NOTICE_META[_noticeLevel] || NOTICE_META.warn;
+      const active = enabled && Boolean(content);
+      if (stateEl) {
+        stateEl.textContent = active
+          ? '✅ 保存后将在扫码首页与用户页展示'
+          : (!enabled ? '⚪ 当前开关已关闭（前台自动隐藏）' : '⚪ 未填写内容（前台自动隐藏）');
+      }
+      const displayContent = content || '在此输入通知内容后，扫码首页与用户页顶部将以此样式醒目展示…';
+      preview.innerHTML = `
+        <div class="site-notice level-${_noticeLevel}" style="${active ? '' : 'opacity:0.58'}">
+          <div class="sn-icon-wrap" aria-hidden="true">${meta.icon}<span class="sn-pulse"></span></div>
+          <div class="sn-body">
+            <span class="sn-tag">${escapeHTML(title || meta.label)}</span>
+            <div class="sn-text">${formatNoticeText(displayContent)}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function syncNoticeHeaderSummary(data) {
+      const badge = $('noticeStatusBadge');
+      const snippet = $('noticeSnippet');
+      const upd = $('noticeUpdatedHint');
+      const active = Boolean(data && data.active);
+      if (badge) {
+        if (active) {
+          badge.className = 'badge badge-alive';
+          badge.textContent = '🟢 展示中';
+        } else {
+          badge.className = 'badge badge-muted';
+          badge.textContent = data && data.enabled ? '⚪ 已隐藏（内容为空）' : '⚪ 已关闭隐藏';
+        }
+      }
+      if (snippet) {
+        const txt = String((data && data.content) || '').replace(/\s+/g, ' ').trim();
+        snippet.textContent = active ? `「${(data.title || (NOTICE_META[data.level] || NOTICE_META.warn).label)}」${txt}` : (txt ? `草稿：${txt}` : '未设置通知时，扫码首页与用户页自动隐藏不占位');
+      }
+      if (upd) {
+        upd.textContent = data && data.updated_at ? `最近更新：${formatTime(data.updated_at)}` : '尚未保存过通知';
+      }
+    }
+
+    async function loadAdminNotice() {
+      try {
+        const r = await fetch('/api/admin/notice');
+        if (r.status === 401) return;
+        const d = await r.json();
+        if (d.code !== 0) return;
+        const info = d.data || {};
+        if ($('noticeEnabledToggle')) $('noticeEnabledToggle').checked = Boolean(info.enabled);
+        if ($('noticeTitleInput')) $('noticeTitleInput').value = info.title || '';
+        if ($('noticeContentInput')) $('noticeContentInput').value = info.content || '';
+        selectNoticeLevel(info.level || 'warn');
+        syncNoticeHeaderSummary(info);
+        renderNoticePreview();
+      } catch {}
+    }
+
+    async function onNoticeQuickToggle() {
+      const enabled = Boolean($('noticeEnabledToggle') && $('noticeEnabledToggle').checked);
+      const content = ($('noticeContentInput') ? $('noticeContentInput').value : '').trim();
+      if (enabled && !content) {
+        toggleNoticeEditor(true);
+        showToast('请先填写通知内容再保存启用');
+        if ($('noticeContentInput')) $('noticeContentInput').focus();
+        renderNoticePreview();
+        return;
+      }
+      await saveAdminNotice(true);
+    }
+
+    async function saveAdminNotice(isQuickToggle) {
+      const btn = $('saveNoticeBtn');
+      if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
+      const payload = {
+        enabled: Boolean($('noticeEnabledToggle') && $('noticeEnabledToggle').checked),
+        level: _noticeLevel,
+        title: ($('noticeTitleInput') ? $('noticeTitleInput').value : '').trim(),
+        content: ($('noticeContentInput') ? $('noticeContentInput').value : '').trim()
+      };
+      try {
+        const r = await fetch('/api/admin/notice', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const d = await r.json();
+        if (d.code === 0) {
+          const info = d.data || {};
+          syncNoticeHeaderSummary(info);
+          renderNoticePreview();
+          if (info.active) {
+            showToast('✅ 临时通知条已生效（扫码首页 & 用户页实时展示）');
+          } else if (isQuickToggle) {
+            showToast('⚪ 临时通知条已关闭隐藏');
+          } else {
+            showToast('⚪ 已保存（因未启用或内容为空，前台自动隐藏）');
+          }
+        } else {
+          showToast(d.msg || '保存通知失败', true);
+        }
+      } catch {
+        showToast('网络请求失败', true);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '💾 保存并立即生效'; }
+      }
+    }
+
+    async function clearAndHideNotice() {
+      if ($('noticeEnabledToggle')) $('noticeEnabledToggle').checked = false;
+      if ($('noticeTitleInput')) $('noticeTitleInput').value = '';
+      if ($('noticeContentInput')) $('noticeContentInput').value = '';
+      renderNoticePreview();
+      await saveAdminNotice(false);
+    }
+
     updateThemeBtn();
+    loadAdminNotice();
     loadAccounts();
     loadAdminScripts();
   </script>
