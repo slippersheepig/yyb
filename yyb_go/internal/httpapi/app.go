@@ -556,6 +556,7 @@ func (a *App) Handler() http.Handler {
 	router.Any("/apple-touch-icon-precomposed.png", gin.WrapF(a.serveStaticIcon("apple-touch-icon.png", "image/png")))
 	router.Any("/site.webmanifest", gin.WrapF(a.serveStaticIcon("site.webmanifest", "application/manifest+json")))
 	router.StaticFS("/static", http.Dir(a.resources.Static))
+	router.Any("/api/site-notice", gin.WrapF(a.handleSiteNotice))
 	router.Any("/api/scan-channels", gin.WrapF(a.handleScanChannels))
 	router.Any("/qr", gin.WrapF(a.handleQRRoot))
 	router.Any("/qr/*path", gin.WrapF(a.handleQR))
@@ -571,6 +572,7 @@ func (a *App) Handler() http.Handler {
 	adminGroup.Any("/api/admin/scripts/sync", gin.WrapF(a.handleAdminScriptsSync))
 	adminGroup.Any("/api/admin/scripts/run", gin.WrapF(a.handleAdminScriptRun))
 	adminGroup.Any("/api/admin/scripts/flush-digest", gin.WrapF(a.handleAdminFlushDigest))
+	adminGroup.Any("/api/admin/notice", gin.WrapF(a.handleAdminNotice))
 
 	userGroup := router.Group("", a.RequireUserAuth())
 	userGroup.Any("/my", gin.WrapF(a.handleMy))
@@ -781,6 +783,91 @@ func (a *App) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeRawJSON(w, http.StatusOK, openAPISpec)
+}
+
+func (a *App) handleSiteNotice(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if a.db == nil {
+		writeJSON(w, http.StatusOK, gin.H{"active": false})
+		return
+	}
+	notice, err := a.db.GetSiteNotice(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !notice.IsActive() {
+		writeJSON(w, http.StatusOK, gin.H{
+			"active":     false,
+			"enabled":    notice.Enabled,
+			"updated_at": notice.UpdatedAt,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, gin.H{
+		"active":     true,
+		"enabled":    true,
+		"level":      notice.Level,
+		"title":      notice.Title,
+		"content":    notice.Content,
+		"updated_at": notice.UpdatedAt,
+	})
+}
+
+func (a *App) handleAdminNotice(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	switch r.Method {
+	case http.MethodGet:
+		notice, err := a.db.GetSiteNotice(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, gin.H{
+			"active":     notice.IsActive(),
+			"enabled":    notice.Enabled,
+			"level":      notice.Level,
+			"title":      notice.Title,
+			"content":    notice.Content,
+			"updated_at": notice.UpdatedAt,
+		})
+	case http.MethodPut, http.MethodPost:
+		var body struct {
+			Enabled bool   `json:"enabled"`
+			Level   string `json:"level"`
+			Title   string `json:"title"`
+			Content string `json:"content"`
+		}
+		if err := decodeOptionalJSON(r, &body); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid JSON")
+			return
+		}
+		saved, err := a.db.SetSiteNotice(r.Context(), store.SiteNotice{
+			Enabled: body.Enabled,
+			Level:   body.Level,
+			Title:   body.Title,
+			Content: body.Content,
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, gin.H{
+			"ok":         true,
+			"active":     saved.IsActive(),
+			"enabled":    saved.Enabled,
+			"level":      saved.Level,
+			"title":      saved.Title,
+			"content":    saved.Content,
+			"updated_at": saved.UpdatedAt,
+		})
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
 }
 
 func (a *App) handleScanChannels(w http.ResponseWriter, r *http.Request) {
