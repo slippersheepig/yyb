@@ -857,12 +857,14 @@ func (a *App) handleMyScripts(w http.ResponseWriter, r *http.Request) {
 				"global_disabled": disabledMap[spec.Key],
 				"enabled":         en,
 			}
-			if run, hasRun := latestRuns[spec.Key]; hasRun {
-				entry["last_run"] = map[string]any{
-					"status":      run.Status,
-					"summary":     run.Summary,
-					"duration_ms": run.DurationMS,
-					"finished_at": run.FinishedAt,
+			if en {
+				if run, hasRun := latestRuns[spec.Key]; hasRun {
+					entry["last_run"] = map[string]any{
+						"status":      run.Status,
+						"summary":     run.Summary,
+						"duration_ms": run.DurationMS,
+						"finished_at": run.FinishedAt,
+					}
 				}
 			}
 			items = append(items, entry)
@@ -951,7 +953,8 @@ func (a *App) handleMyScripts(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		if err := a.db.SetUserScriptPrefs(ctx, acc.ID, nextPrefs); err != nil {
+		clearedLogs, err := a.db.SetUserScriptPrefsWithStats(ctx, acc.ID, nextPrefs)
+		if err != nil {
 			writeError(w, http.StatusInternalServerError, "保存任务选择失败："+err.Error())
 			return
 		}
@@ -964,6 +967,7 @@ func (a *App) handleMyScripts(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":            true,
 			"enabled_count": enabledCount,
+			"cleared_logs":  clearedLogs,
 			"prefs":         nextPrefs,
 		})
 
