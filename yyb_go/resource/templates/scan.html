@@ -1349,6 +1349,18 @@
             newQr('二维码会话已刷新，请扫描最新二维码…');
             return;
           }
+          if (e && (e.status === 422 || (e.data && e.data.retryable === false))) {
+            stopActiveSession();
+            showOverlay('授权回调被拒绝');
+            const msg = e.message || '请重新扫码';
+            if (currentChannel === 'appstore' && String(msg).includes('403')) {
+              setStatus('授权失败：' + msg + '（建议点击上方「电脑管家」通道扫码）', 's-err');
+            } else {
+              setStatus('授权失败：' + msg, 's-err');
+            }
+            $('countdown').textContent = '';
+            return;
+          }
           // 网络抖动或长轮询自然超时，短暂等待后继续下一轮
           await sleep(1200, signal);
           continue;
