@@ -49,3 +49,57 @@ func TestParseBufferResponseAndCredentials(t *testing.T) {
 		t.Fatalf("Identity() = %q, want pcmgr:123456", c.Identity())
 	}
 }
+
+func TestRepeatedShortRenewalSchedule(t *testing.T) {
+	base := Credentials{
+		AccountID:     123456,
+		LoginKey:      "key-initial",
+		ClientGUID:    "0123456789abcdef0123456789abcdef",
+		RenewedAt:     1700000000,
+		RenewInterval: 300,
+	}
+	// First short (<15d) interval triggers a prompt 60s re-check.
+	if got, want := base.NextRenewAt(), int64(1700000060); got != want {
+		t.Fatalf("first short NextRenewAt() = %d, want %d", got, want)
+	}
+
+	buildRenewResp := func(key string, interval uint64) []byte {
+		raw := PBInt(nil, 2, 2)
+		raw = PBInt(raw, 3, 123456)
+		raw = PBBytes(raw, 4, []byte(key))
+		raw = PBInt(raw, 5, interval)
+		return raw
+	}
+
+	// Second consecutive short interval sets RepeatedShort=true and throttles to >=300s (or interval/2).
+	second, err := parseRenew(buildRenewResp("key-second", 120), base, 1700000060)
+	if err != nil {
+		t.Fatalf("parseRenew(second short) error = %v", err)
+	}
+	if !second.RepeatedShort {
+		t.Fatal("expected RepeatedShort=true after consecutive short intervals")
+	}
+	if got, want := second.NextRenewAt(), int64(1700000060+300); got != want {
+		t.Fatalf("clamped repeated short NextRenewAt() = %d, want %d", got, want)
+	}
+
+	third, err := parseRenew(buildRenewResp("key-third", 3600), second, 1700000360)
+	if err != nil {
+		t.Fatalf("parseRenew(third short) error = %v", err)
+	}
+	if !third.RepeatedShort {
+		t.Fatal("expected RepeatedShort=true for 3600s short interval")
+	}
+	if got, want := third.NextRenewAt(), int64(1700000360+1800); got != want {
+		t.Fatalf("half repeated short NextRenewAt() = %d, want %d", got, want)
+	}
+
+	// Returning to normal (>=15d) clears RepeatedShort.
+	normal, err := parseRenew(buildRenewResp("key-normal", 20*86400), third, 1700002160)
+	if err != nil {
+		t.Fatalf("parseRenew(normal) error = %v", err)
+	}
+	if normal.RepeatedShort {
+		t.Fatal("expected RepeatedShort=false once upstream returns >=15d interval")
+	}
+}
