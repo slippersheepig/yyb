@@ -3,6 +3,7 @@ package qr
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"strings"
@@ -79,6 +80,82 @@ func TestExchangeAppstoreReportsForbidden(t *testing.T) {
 	}
 	if cbErr.Status != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403", cbErr.Status)
+	}
+	if cbErr.IsDeviceRejection() {
+		t.Fatal("empty 403 without -107 must not be classified as device rejection")
+	}
+}
+
+func TestExchangeAppstoreClassifiesForbiddenCodes(t *testing.T) {
+	cases := []struct {
+		name       string
+		body       string
+		redirected bool
+		wantCode   int
+		wantDevRej bool
+		wantSubstr string
+	}{
+		{
+			name:       "login_risk_numeric",
+			body:       `{"code":-105,"msg":"risk"}`,
+			wantCode:   AppstoreCodeLoginRisk,
+			wantDevRej: false,
+			wantSubstr: "登录风险",
+		},
+		{
+			name:       "no_auth_quoted_device_rejection",
+			body:       `{"code":"-107","msg":"no auth"}`,
+			wantCode:   AppstoreCodeNoAuth,
+			wantDevRej: true,
+			wantSubstr: "设备标识无效或未登记",
+		},
+		{
+			name:       "params_invalid",
+			body:       `{"code":-109}`,
+			wantCode:   AppstoreCodeParamsInvalid,
+			wantDevRej: false,
+			wantSubstr: "回调参数被拒绝",
+		},
+		{
+			name:       "redirected_even_with_107_not_device_rejection",
+			body:       `{"code":-107}`,
+			redirected: true,
+			wantCode:   0,
+			wantDevRej: false,
+			wantSubstr: "回调跳转后的请求被拒绝",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := newCallbackSession(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				req := r
+				if tc.redirected {
+					clone := *r
+					clone.Response = &http.Response{StatusCode: http.StatusFound}
+					req = &clone
+				}
+				return &http.Response{
+					StatusCode: http.StatusForbidden,
+					Header:     http.Header{},
+					Body:       io.NopCloser(strings.NewReader(tc.body)),
+					Request:    req,
+				}, nil
+			}))
+			_, err := exchangeAppstore(context.Background(), sess)
+			var cbErr *AppstoreCallbackError
+			if !errors.As(err, &cbErr) {
+				t.Fatalf("want AppstoreCallbackError, got %v", err)
+			}
+			if cbErr.Code != tc.wantCode {
+				t.Fatalf("Code = %d, want %d", cbErr.Code, tc.wantCode)
+			}
+			if cbErr.IsDeviceRejection() != tc.wantDevRej {
+				t.Fatalf("IsDeviceRejection() = %v, want %v", cbErr.IsDeviceRejection(), tc.wantDevRej)
+			}
+			if !strings.Contains(cbErr.Error(), tc.wantSubstr) {
+				t.Fatalf("Error() = %q, want substring %q", cbErr.Error(), tc.wantSubstr)
+			}
+		})
 	}
 }
 
