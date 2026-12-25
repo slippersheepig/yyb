@@ -1044,6 +1044,9 @@
         const riskTag = hasActiveRisk
           ? '<div style="margin-top:4px"><span class="badge badge-warn">⚠️ 待过京东二验</span></div>'
           : '';
+        const renewalWarnTag = (st !== 'expired' && st !== 'session_only' && a.renewal_health === 'failing')
+          ? '<div style="margin-top:4px"><span class="badge badge-warn" title="后台凭据续期异常重试中，不代表授权已失效">⚠️ 续期异常重试中</span></div>'
+          : '';
 
         const wxpCell = a.wxpusher_bound
           ? `<span class="badge badge-blue">🔔 已绑定</span><div class="mono" style="font-size:11px;margin-top:3px;color:var(--muted)">${escapeHTML(a.wxpusher_uid || '')}</div>`
@@ -1079,7 +1082,7 @@
               </div>
             </div>
           </td>
-          <td>${stBadge}${riskTag}</td>
+          <td>${stBadge}${renewalWarnTag}${riskTag}</td>
           <td>${wxpCell}</td>
           <td>${gzhCell}</td>
           <td class="mono">${escapeHTML(a.uin || '—')}</td>
