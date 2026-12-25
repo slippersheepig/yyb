@@ -516,6 +516,82 @@ func (a *App) buildRescanMessage(acc *store.WechatAccount, jdPin string) (summar
 	return summary, htmlBody, scanURL
 }
 
+func (a *App) buildRenewalFailureMessage(acc *store.WechatAccount, since time.Time, cause error) (summary, htmlBody, targetURL string) {
+	wxMasked := maskDisplayName(deref(acc.Nickname))
+	if wxMasked == "" {
+		wxMasked = maskDisplayName(acc.OpenID)
+	}
+	chMap := map[string]string{
+		"pcmgr":      "腾讯电脑管家",
+		"appstore":   "腾讯应用宝",
+		"gameassist": "腾讯手游助手",
+		"qbbrowser":  "QQ浏览器",
+	}
+	chName := chMap[acc.ScanChannel()]
+	if chName == "" {
+		chName = "腾讯应用宝"
+	}
+	durMin := int(time.Since(since).Minutes())
+	if durMin < 30 {
+		durMin = 30
+	}
+	nowStr := time.Now().Format("2006-01-02 15:04:05")
+	myURL := a.publicWebURL("/my")
+	summary = "【续期异常提醒】后台凭据续期连续失败（授权尚未失效）"
+	rows := [][2]string{
+		{"微信账号", wxMasked},
+		{"授权渠道", chName},
+		{"连续异常", fmt.Sprintf("已持续约 %d 分钟", durMin)},
+		{"检测时间", nowStr},
+	}
+	note := "后台凭据续期已连续失败超过 30 分钟，系统仍在后台自动重试。请注意：收到此提醒不等于当前微信授权已失效，现有协议会话仍可正常取码；若网络波动恢复将自动解除告警，若长期未恢复或业务开始报错，请打开个人中心检查状态或重新扫码。"
+	htmlBody = buildWxPusherCardHTML(
+		"rgba(245,158,11,0.16)", "rgba(245,158,11,0.38)", "#d97706", "续期异常提醒",
+		"后台凭据续期连续失败（授权尚未失效）",
+		rows,
+		note,
+		"🔎 打开个人中心查看状态 (/my)",
+		myURL,
+	)
+	return summary, htmlBody, myURL
+}
+
+// notifyAccountRenewalFailureAsync sends at most one WxPusher warning per continuous
+// background renewal outage (>=30m), without touching LastScanPushAt so a genuine
+// later expiry notice is never suppressed.
+func (a *App) notifyAccountRenewalFailureAsync(acc *store.WechatAccount, since time.Time, cause error) {
+	if acc == nil {
+		return
+	}
+	if !a.wxPusherConfigured() {
+		a.finishRenewalFailureNotify(acc.ID, since, false)
+		return
+	}
+	accCopy := *acc
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		delivered := false
+		defer func() {
+			a.finishRenewalFailureNotify(accCopy.ID, since, delivered)
+		}()
+		binding, err := a.db.GetWxPusherBinding(ctx, accCopy.ID)
+		if err != nil || binding == nil || binding.WxPusherUID == "" {
+			return
+		}
+		if _, same := a.sameAccountAuthorization(ctx, &accCopy); !same {
+			return
+		}
+		sum, body, target := a.buildRenewalFailureMessage(&accCopy, since, cause)
+		if err := a.sendWxPusherMessage(ctx, []string{binding.WxPusherUID}, sum, body, target); err != nil {
+			log.Printf("[wxpusher] renewal failure warning push for account %d failed: %v", accCopy.ID, err)
+			return
+		}
+		delivered = true
+		log.Printf("[wxpusher] pushed sustained renewal failure warning to account %d (%s)", accCopy.ID, store.MaskWxPusherUID(binding.WxPusherUID))
+	}()
+}
+
 // ── Account Event Dispatchers (with 3h Server-Side Deduplication) ──────
 
 func (a *App) completeWxPusherBinding(ctx context.Context, accountID int64, uid, source string) (*store.WxPusherBinding, error) {
@@ -955,9 +1031,12 @@ func (a *App) handleWxAlertNotify(w http.ResponseWriter, r *http.Request) {
 
 // buildMyAccountPayload constructs a rich, secret-free account status & detail response for /my.
 func (a *App) buildMyAccountPayload(ctx context.Context, acc *store.WechatAccount, isAdmin bool, overrideStatus string) map[string]any {
-	pub := acc.Public()
+	pub := a.enrichAccountPublic(acc)
 	if overrideStatus != "" {
 		pub.Status = &overrideStatus
+		if overrideStatus == "expired" || overrideStatus == "session_only" {
+			pub.RenewalHealth = ""
+		}
 	}
 	// Clear expired risk URL cleanly before returning to UI.
 	validRisk, _ := a.db.GetJdRiskURLIfValid(ctx, acc.ID)
@@ -973,6 +1052,12 @@ func (a *App) buildMyAccountPayload(ctx context.Context, acc *store.WechatAccoun
 		"has_refresh_token":   false,
 		"session_cached":      false,
 		"autoauth_ready":      false,
+	}
+	if pub.RenewalHealth != "" {
+		detail["renewal_health"] = pub.RenewalHealth
+		if since, ok := a.renewalFailureSince(acc.ID); ok {
+			detail["renewal_fail_since"] = since.Unix()
+		}
 	}
 
 	if binding, err := a.db.GetWxPusherBinding(ctx, acc.ID); err == nil && binding != nil && binding.WxPusherUID != "" {
