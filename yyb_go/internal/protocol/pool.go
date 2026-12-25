@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"yyb_go/internal/store"
@@ -32,6 +33,8 @@ type Config struct {
 	MaxLoginConcurrency     int
 	TCPProxy                string
 	TCPProxyFallbackDirect  bool
+	// DisableH5A8KeyFallback disables the automatic 5112 A8Key path/fallback for H5 OAuth.
+	DisableH5A8KeyFallback  bool
 }
 
 func DefaultConfig() Config {
@@ -66,8 +69,9 @@ type Pool struct {
 	locks        map[string]*sync.Mutex
 	codeLocks    map[int64]chan struct{}
 	nextSlot     map[int64]time.Time
-	verifiedAt   map[string]time.Time
-	staleStrikes map[string]int
+	verifiedAt       map[string]time.Time
+	staleStrikes     map[string]int
+	h5A8KeyFallback  atomic.Bool
 
 	loginSem     chan struct{}
 	shortlinkSem chan struct{}
@@ -97,7 +101,7 @@ func NewPool(cfg Config, db *store.DB) *Pool {
 	if db != nil {
 		seed, _ = db.EnsureDeviceSeed(context.Background())
 	}
-	return &Pool{
+	p := &Pool{
 		cfg:          cfg,
 		db:           db,
 		deviceSeed:   seed,
@@ -109,7 +113,15 @@ func NewPool(cfg Config, db *store.DB) *Pool {
 		loginSem:     make(chan struct{}, cfg.MaxLoginConcurrency),
 		shortlinkSem: make(chan struct{}, cfg.MaxShortlinkConcurrency),
 	}
+	p.h5A8KeyFallback.Store(!cfg.DisableH5A8KeyFallback)
+	return p
 }
+
+// H5A8KeyFallbackEnabled reports whether GetH5Code may use or fall back to A8Key 5112.
+func (p *Pool) H5A8KeyFallbackEnabled() bool { return p.h5A8KeyFallback.Load() }
+
+// SetH5A8KeyFallbackEnabled updates the runtime A8Key fallback switch.
+func (p *Pool) SetH5A8KeyFallbackEnabled(enabled bool) { p.h5A8KeyFallback.Store(enabled) }
 
 func (p *Pool) routeKey(accountID int64, tcpProxy string) string {
 	return fmt.Sprintf("%d\x00%s", accountID, effectiveProxy(tcpProxy, p.cfg.TCPProxy))
@@ -190,12 +202,11 @@ func (p *Pool) GetH5Code(ctx context.Context, loginBuffer, appID, redirectURI, s
 	authURL := strings.TrimSuffix(fullURL, "#wechat_redirect")
 	h5Mode := strings.ToLower(strings.TrimSpace(os.Getenv("YYB_H5_MODE")))
 	return p.run(ctx, loginBuffer, accountID, tcpProxy, func(ctx context.Context, st WmpfSession) (map[string]any, error) {
-		if h5Mode != "1254" && h5Mode != "auto" {
-			res, a8Err := p.getH5CodeViaA8Key(ctx, st, appID, authURL, callback, resolvedScope, resolvedState)
-			if a8Err == nil {
-				p.recordVerifiedSession(accountID, st.TCPProxy)
-			}
-			return res, a8Err
+		// H5 success is not wx.login MiniProgram evidence; neither H5 path may extend
+		// the MiniProgram fresh-session guard window or clear staleStrikes.
+		a8Allowed := p.H5A8KeyFallbackEnabled()
+		if h5Mode == "5112" || h5Mode == "a8key" || (h5Mode != "1254" && h5Mode != "auto" && a8Allowed) {
+			return p.getH5CodeViaA8Key(ctx, st, appID, authURL, callback, resolvedScope, resolvedState)
 		}
 		hostAppID := st.Session.HostAppID
 		if len(hostAppID) == 0 {
@@ -214,18 +225,16 @@ func (p *Pool) GetH5Code(ctx context.Context, loginBuffer, appID, redirectURI, s
 		code, err := parseH5OAuthResult(reply, callback, resolvedState, 0)
 		if err != nil {
 			var h5Rej *ErrH5OAuthBusinessRejected
-			if h5Mode != "1254" && errors.As(err, &h5Rej) && h5Rej.Depth == 0 {
+			if h5Mode != "1254" && a8Allowed && errors.As(err, &h5Rej) && h5Rej.Depth == 0 {
 				log.Printf("[pool] account %d H5 cmd=1254 rejected at outer_transfer (ret=%d), trying A8Key(5112) fallback", accountID, h5Rej.Ret)
 				a8Res, a8Err := p.getH5CodeViaA8Key(ctx, st, appID, authURL, callback, resolvedScope, resolvedState)
 				if a8Err == nil {
-					p.recordVerifiedSession(accountID, st.TCPProxy)
 					return a8Res, nil
 				}
 				return nil, &H5AuthorizationAttemptError{Cause: fmt.Errorf("%w; a8key fallback: %w", err, a8Err)}
 			}
 			return nil, &H5AuthorizationAttemptError{Cause: err}
 		}
-		p.recordVerifiedSession(accountID, st.TCPProxy)
 		return map[string]any{
 			"code":         code,
 			"appid":        appID,
@@ -248,7 +257,6 @@ func (p *Pool) GetPhoneNumber(ctx context.Context, loginBuffer, appID string, ac
 		if err != nil {
 			return nil, err
 		}
-		p.recordVerifiedSession(accountID, st.TCPProxy)
 		return parseRawResponse(code, resp), nil
 	})
 }
@@ -267,7 +275,6 @@ func (p *Pool) OperateWXData(ctx context.Context, loginBuffer, appID string, pay
 		if err != nil {
 			return nil, err
 		}
-		p.recordVerifiedSession(accountID, st.TCPProxy)
 		return parseRawResponse(code, resp), nil
 	})
 }
