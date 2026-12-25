@@ -1529,11 +1529,16 @@
         oauthDesc = '<span class="tag-pill tag-warn">凭据已失效，请重新扫码</span>';
       } else if (acc.status === 'session_only') {
         oauthDesc = '<span class="tag-pill tag-ok">仅协议会话保活 (AutoAuth)</span>';
+      } else if (acc.renewal_health === 'failing' || detail.renewal_health === 'failing') {
+        oauthDesc = '<span class="tag-pill tag-warn" title="后台凭据续期受阻，系统正自动重试；不代表当前授权已失效">⚠️ 续期受阻重试中（会话仍可用）</span>';
       } else if (detail.has_refresh_token) {
         oauthDesc = detail.oauth_expires_at
           ? `<span style="font-size:12.5px">${escapeHTML(formatRelativeFuture(detail.oauth_expires_at))}</span>`
           : '<span class="tag-pill tag-ok">自动保活开启</span>';
       }
+      const renewalWarnBadge = (acc.status !== 'expired' && acc.status !== 'session_only' && (acc.renewal_health === 'failing' || detail.renewal_health === 'failing'))
+        ? '<span class="tag-pill tag-warn" title="后台凭据续期失败重试中，不代表授权已失效">⚠️ 续期重试中</span>'
+        : '';
 
       const ch = detail.scan_channel || acc.scan_channel || 'appstore';
       const CHANNEL_BADGES = {
@@ -1594,7 +1599,7 @@
               </div>
               <div class="hero-meta">
                 <h1>${escapeHTML(name)} <span style="font-size:12.5px;font-weight:500;opacity:0.78;margin-left:4px">#${escapeHTML(acc.id ?? '—')}</span></h1>
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${statusBadge(acc.status)}</div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${statusBadge(acc.status)}${renewalWarnBadge}</div>
               </div>
             </div>
             <div class="hero-actions">
