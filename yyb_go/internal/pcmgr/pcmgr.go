@@ -51,6 +51,7 @@ type Credentials struct {
 	Avatar        string `json:"avatar"`
 	RenewedAt     int64  `json:"renewed_at"`
 	RenewInterval int64  `json:"next_renew_len"`
+	RepeatedShort bool   `json:"repeated_short,omitempty"`
 }
 
 func (c Credentials) Validate() error {
@@ -61,21 +62,33 @@ func (c Credentials) Validate() error {
 	return nil
 }
 
+func (c Credentials) shortInterval() bool {
+	return c.RenewInterval > 0 && c.RenewInterval < 15*86400
+}
+
 // NextRenewAt computes the next scheduled key-rotation timestamp following the
 // official client's half-interval policy (defaulting to daily check if unknown).
+// This is a local schedule, not evidence of the key's actual lifetime.
 func (c Credentials) NextRenewAt() int64 {
-	delay := int64(86400)
-	if c.RenewInterval > 0 {
-		delay = c.RenewInterval / 2
-		if c.RenewInterval < 15*86400 {
-			delay = 60
-		}
-	}
 	base := c.RenewedAt
 	if base <= 0 {
 		base = time.Now().Unix()
 	}
-	return base + delay
+	switch {
+	case c.RenewInterval <= 0:
+		return base + 86400
+	case !c.shortInterval():
+		return base + c.RenewInterval/2
+	case !c.RepeatedShort:
+		return base + 60
+	default:
+		// A further short response must not cause a rotation on every tick.
+		delay := c.RenewInterval / 2
+		if delay < 300 {
+			delay = 300
+		}
+		return base + delay
+	}
 }
 
 func (c Credentials) Identity() string {
@@ -267,7 +280,9 @@ func parseRenew(raw []byte, creds Credentials, now int64) (Credentials, error) {
 		return Credentials{}, errors.New("PCMgr renewal identity or interval mismatch")
 	}
 	creds.LoginKey = string(v[4].b)
+	wasShort := creds.shortInterval()
 	creds.RenewInterval = int64(v[5].n)
+	creds.RepeatedShort = wasShort && creds.shortInterval()
 	creds.RenewedAt = now
 	return creds, creds.Validate()
 }
