@@ -34,6 +34,7 @@ type Config struct {
 	DBFilename             string
 	TCPProxy               string
 	TCPProxyFallbackDirect bool
+	DisableH5A8KeyFallback bool
 	SessionTTL             time.Duration
 	KeepAliveInterval      time.Duration
 	KeepAliveAhead         time.Duration
@@ -87,9 +88,16 @@ type App struct {
 	rejectedAccountDevices map[int64]string
 	ualFailUntil           map[int64]time.Time
 	wxpSessions            map[int64]*wxPusherQRSession
-	wxpLastTest            map[int64]time.Time
-	runningScripts         map[string]bool
+	wxpLastTest    map[int64]time.Time
+	runningScripts map[string]bool
+
+	renewalFailMu    sync.Mutex
+	renewalFailSince map[int64]time.Time
+	renewalNotified  map[int64]bool
+	renewalSending   map[int64]bool
 }
+
+const renewalFailureNotifyAfter = 30 * time.Minute
 
 var swaggerDocsHandler = httpSwagger.Handler(
 	httpSwagger.URL("/openapi.json"),
@@ -147,6 +155,7 @@ func NewApp(cfg Config) (*App, error) {
 	if cfg.TCPProxy != "" {
 		poolCfg.TCPProxyFallbackDirect = cfg.TCPProxyFallbackDirect
 	}
+	poolCfg.DisableH5A8KeyFallback = cfg.DisableH5A8KeyFallback
 	pool := protocol.NewPool(poolCfg, db)
 	qrClient, qrErr := qr.NewClientWithProxyFallback(cfg.RequestTimeout, cfg.TCPProxy, poolCfg.TCPProxyFallbackDirect)
 	if qrErr != nil {
@@ -169,6 +178,9 @@ func NewApp(cfg Config) (*App, error) {
 		wxpSessions:            map[int64]*wxPusherQRSession{},
 		wxpLastTest:            map[int64]time.Time{},
 		runningScripts:         map[string]bool{},
+		renewalFailSince:       map[int64]time.Time{},
+		renewalNotified:        map[int64]bool{},
+		renewalSending:         map[int64]bool{},
 		webAuth:                webAuth,
 		wxpSecret:              wxpSecret,
 	}, nil
@@ -308,6 +320,103 @@ func (a *App) clearUALBackoff(accountID int64) {
 	a.mu.Unlock()
 }
 
+// noteRenewalFailure records the start of a continuous background renewal outage
+// without overwriting an earlier failure timestamp, and claims a single asynchronous
+// alert dispatch once the outage has lasted at least renewalFailureNotifyAfter.
+func (a *App) noteRenewalFailure(accountID int64, now time.Time) (time.Time, bool) {
+	if accountID <= 0 {
+		return now, false
+	}
+	a.renewalFailMu.Lock()
+	defer a.renewalFailMu.Unlock()
+	since, ok := a.renewalFailSince[accountID]
+	if !ok {
+		since = now
+		a.renewalFailSince[accountID] = since
+	}
+	shouldSend := !a.renewalNotified[accountID] && !a.renewalSending[accountID] && now.Sub(since) >= renewalFailureNotifyAfter
+	if shouldSend {
+		a.renewalSending[accountID] = true
+	}
+	return since, shouldSend
+}
+
+func (a *App) finishRenewalFailureNotify(accountID int64, since time.Time, delivered bool) {
+	if accountID <= 0 {
+		return
+	}
+	a.renewalFailMu.Lock()
+	defer a.renewalFailMu.Unlock()
+	cur, ok := a.renewalFailSince[accountID]
+	if !ok || !cur.Equal(since) {
+		delete(a.renewalSending, accountID)
+		return
+	}
+	delete(a.renewalSending, accountID)
+	if delivered {
+		a.renewalNotified[accountID] = true
+	}
+}
+
+func (a *App) clearRenewalFailure(accountID int64) {
+	if accountID <= 0 {
+		return
+	}
+	a.renewalFailMu.Lock()
+	delete(a.renewalFailSince, accountID)
+	delete(a.renewalNotified, accountID)
+	delete(a.renewalSending, accountID)
+	a.renewalFailMu.Unlock()
+}
+
+func (a *App) renewalFailureSince(accountID int64) (time.Time, bool) {
+	if accountID <= 0 {
+		return time.Time{}, false
+	}
+	a.renewalFailMu.Lock()
+	defer a.renewalFailMu.Unlock()
+	since, ok := a.renewalFailSince[accountID]
+	return since, ok
+}
+
+func (a *App) accountRenewalHealth(acc *store.WechatAccount) string {
+	if acc == nil {
+		return ""
+	}
+	if acc.Status != nil && (*acc.Status == "expired" || *acc.Status == "session_only") {
+		return ""
+	}
+	if _, failing := a.renewalFailureSince(acc.ID); failing {
+		return "failing"
+	}
+	return ""
+}
+
+func (a *App) enrichAccountPublic(acc *store.WechatAccount) store.AccountPublic {
+	if acc == nil {
+		return store.AccountPublic{}
+	}
+	pub := acc.Public()
+	pub.RenewalHealth = a.accountRenewalHealth(acc)
+	return pub
+}
+
+// sameAccountAuthorization verifies that acc was not replaced by a concurrent QR
+// re-scan or deleted while a slow protocol/renewal call was in flight.
+func (a *App) sameAccountAuthorization(ctx context.Context, acc *store.WechatAccount) (*store.WechatAccount, bool) {
+	if acc == nil || a.db == nil {
+		return nil, false
+	}
+	latest, err := a.db.GetAccount(context.WithoutCancel(ctx), acc.ID)
+	if err != nil || latest == nil {
+		return nil, false
+	}
+	if latest.OpenID != acc.OpenID || latest.LoginBuffer != acc.LoginBuffer {
+		return latest, false
+	}
+	return latest, true
+}
+
 func (a *App) markRejectedAccountDevice(accountID int64, guid string) {
 	guid = strings.ToLower(strings.TrimSpace(strings.ReplaceAll(guid, "-", "")))
 	if accountID <= 0 || guid == "" {
@@ -382,6 +491,8 @@ func (a *App) setAccountExpired(ctx context.Context, acc *store.WechatAccount) {
 	if acc == nil {
 		return
 	}
+	a.clearUALBackoff(acc.ID)
+	a.clearRenewalFailure(acc.ID)
 	_ = a.db.SetAccountStatus(ctx, acc.ID, "expired")
 	a.stopAccountSubscription(acc)
 }
@@ -445,21 +556,43 @@ func (a *App) autoRefreshAll(ctx context.Context) {
 }
 
 func (a *App) refreshOneAccount(ctx context.Context, acc *store.WechatAccount) {
-	if acc.Credentials == nil {
+	if acc == nil || acc.Credentials == nil {
 		return
 	}
 	creds := protocol.CredentialsFromMap(acc.Credentials)
 	if !creds.CanRefresh() {
 		return
 	}
+	startedAt := time.Now()
 	refreshCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	refreshed, err := a.qr.LoginBuffers().RefreshCredentials(refreshCtx, creds)
+	latest, sameAuth := a.sameAccountAuthorization(ctx, acc)
+	if !sameAuth {
+		log.Printf("[autoRefresh] account %d (%s) authorization changed during refresh; discarding stale result", acc.ID, acc.OpenID)
+		return
+	}
 	if err == nil {
+		// Native PCMgr keys can rotate without changing the scheduled timestamp (#222).
+		renewed := refreshed.ExpiresAt != creds.ExpiresAt ||
+			refreshed.AccessToken != creds.AccessToken ||
+			refreshed.RefreshToken != creds.RefreshToken ||
+			(creds.EffectiveProvider() == "pcmgr" && refreshed.PCMgr != creds.PCMgr)
+		if !renewed && latest.Status != nil && *latest.Status == "alive" {
+			if creds.ExpiresAt > 0 && time.Now().Unix() >= creds.ExpiresAt {
+				a.setUALBackoff(acc.ID, 5*time.Minute)
+			} else {
+				a.clearUALBackoff(acc.ID)
+			}
+			return
+		}
 		acc.Credentials = refreshed.ToMap()
-		_ = a.db.SetAccountCredential(context.WithoutCancel(ctx), acc.ID, acc.LoginBuffer, acc.Credentials)
+		_ = a.db.SetAccountCredential(context.WithoutCancel(ctx), acc.ID, latest.LoginBuffer, acc.Credentials)
 		_ = a.db.SetAccountStatus(context.WithoutCancel(ctx), acc.ID, "alive")
 		a.clearUALBackoff(acc.ID)
+		if renewed {
+			a.clearRenewalFailure(acc.ID)
+		}
 		log.Printf("[autoRefresh] account %d (%s) credential refreshed OK (provider=%s, expires_in=%ds)", acc.ID, acc.OpenID, refreshed.EffectiveProvider(), refreshed.ExpiresIn)
 		return
 	}
@@ -467,22 +600,33 @@ func (a *App) refreshOneAccount(ctx context.Context, acc *store.WechatAccount) {
 		a.setUALBackoff(acc.ID, 6*time.Hour)
 		if a.pool.HasNativeRecovery(ctx, acc.ID, a.cfg.TCPProxy) {
 			_ = a.db.SetAccountStatus(context.WithoutCancel(ctx), acc.ID, "session_only")
+			a.clearRenewalFailure(acc.ID)
 			log.Printf("[autoRefresh] account %d (%s) OAuth revoked upstream; downgraded to session_only (native AutoAuth ready): %v", acc.ID, acc.OpenID, err)
 			return
 		}
 		checkCtx, checkCancel := context.WithTimeout(ctx, 20*time.Second)
 		keepErr := a.pool.KeepSessionFresh(checkCtx, "", acc.ID, a.cfg.TCPProxy, 5*time.Minute)
 		checkCancel()
+		if _, stillSame := a.sameAccountAuthorization(ctx, acc); !stillSame {
+			return
+		}
 		if keepErr == nil {
 			_ = a.db.SetAccountStatus(context.WithoutCancel(ctx), acc.ID, "session_only")
+			a.clearRenewalFailure(acc.ID)
 			log.Printf("[autoRefresh] account %d (%s) OAuth revoked upstream; downgraded to session_only (WMPF session alive): %v", acc.ID, acc.OpenID, err)
 			return
+		}
+		if since, shouldNotify := a.noteRenewalFailure(acc.ID, startedAt); shouldNotify {
+			a.notifyAccountRenewalFailureAsync(latest, since, err)
 		}
 		log.Printf("[autoRefresh] account %d (%s) OAuth revoked upstream (preserving WMPF session until demand fails): %v", acc.ID, acc.OpenID, err)
 		return
 	}
-	a.setUALBackoff(acc.ID, 30*time.Minute)
-	log.Printf("[autoRefresh] account %d (%s) UAL refresh failed (backoff 30m): %v", acc.ID, acc.OpenID, err)
+	if since, shouldNotify := a.noteRenewalFailure(acc.ID, startedAt); shouldNotify {
+		a.notifyAccountRenewalFailureAsync(latest, since, err)
+	}
+	a.setUALBackoff(acc.ID, 5*time.Minute)
+	log.Printf("[autoRefresh] account %d (%s) UAL refresh failed (backoff 5m): %v", acc.ID, acc.OpenID, err)
 }
 
 func (a *App) Close() error {
@@ -976,23 +1120,23 @@ func (a *App) handleCallbackFailure(sessionID string, sess *qr.Session, err erro
 	if sess == nil || err == nil {
 		return
 	}
-	status := 0
+	shouldRejectDevice := false
 	var appErr *qr.AppstoreCallbackError
 	var gaErr *gameassist.CallbackError
 	if errors.As(err, &appErr) {
-		status = appErr.Status
+		// Only code=-107 on direct HTTP 403 proves an invalid/unregistered device GUID (#219).
+		// Account login risk (-105), param errors (-109), and redirected 403s must not burn the bound device.
+		shouldRejectDevice = appErr.IsDeviceRejection()
 	} else if errors.As(err, &gaErr) {
-		status = gaErr.Status
+		shouldRejectDevice = gaErr.Status == http.StatusForbidden
 	} else {
 		return
 	}
 	a.mu.Lock()
 	targetAccountID := a.qrSessionTargetAccount[sessionID]
 	a.mu.Unlock()
-	if status == http.StatusForbidden {
-		if targetAccountID > 0 {
-			a.markRejectedAccountDevice(targetAccountID, sess.ClientGUID)
-		}
+	if shouldRejectDevice && targetAccountID > 0 {
+		a.markRejectedAccountDevice(targetAccountID, sess.ClientGUID)
 	}
 	if sess.ClientGUID != "" {
 		qr.StopDeviceSubscription(sess.Product, sess.ClientGUID)
@@ -1061,7 +1205,7 @@ func (a *App) handleQR(w http.ResponseWriter, r *http.Request) {
 				if userToken, tokErr := a.db.CreateUserSession(r.Context(), existingAcc.ID, 7*24*time.Hour); tokErr == nil && userToken != "" {
 					http.SetCookie(w, sessionCookie(r, "yyb_user", userToken, time.Now().Add(7*24*time.Hour)))
 				}
-				writeJSON(w, http.StatusOK, gin.H{"account": existingAcc.Public(), "redirect": "/my"})
+				writeJSON(w, http.StatusOK, gin.H{"account": a.enrichAccountPublic(existingAcc), "redirect": "/my"})
 				return
 			}
 		}
@@ -1091,7 +1235,7 @@ func (a *App) handleQR(w http.ResponseWriter, r *http.Request) {
 		if err == nil && userToken != "" {
 			http.SetCookie(w, sessionCookie(r, "yyb_user", userToken, time.Now().Add(7*24*time.Hour)))
 		}
-		resp := gin.H{"account": acc.Public(), "redirect": "/my"}
+		resp := gin.H{"account": a.enrichAccountPublic(acc), "redirect": "/my"}
 		writeJSON(w, http.StatusOK, resp)
 	default:
 		writeError(w, http.StatusNotFound, "qr session not found")
@@ -1112,7 +1256,7 @@ func (a *App) handleAccountsRoot(w http.ResponseWriter, r *http.Request) {
 		}
 		out := make([]store.AccountPublic, 0, len(accounts))
 		for _, acc := range accounts {
-			out = append(out, acc.Public())
+			out = append(out, a.enrichAccountPublic(acc))
 		}
 		writeJSON(w, http.StatusOK, out)
 	case http.MethodDelete:
@@ -1124,6 +1268,8 @@ func (a *App) handleAccountsRoot(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		a.clearUALBackoff(acc.ID)
+		a.clearRenewalFailure(acc.ID)
 		a.clearRejectedAccountDevice(acc.ID)
 		a.stopAccountSubscription(acc)
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": acc.ID, "openid": acc.OpenID})
@@ -1201,7 +1347,7 @@ func (a *App) handleAccountResync(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, updated.Public())
+	writeJSON(w, http.StatusOK, a.enrichAccountPublic(updated))
 }
 
 var builtinNonMiniProgramAppIDs = map[string]string{
@@ -1267,7 +1413,7 @@ func (a *App) handleGetH5Code(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	result, err := a.invokeWXApp(r.Context(), acc, appID, nil, func(ctx context.Context, acc *store.WechatAccount, appID string, _ map[string]any) (map[string]any, error) {
+	result, err := a.invokeWXAppWithMode(r.Context(), acc, appID, nil, true, func(ctx context.Context, acc *store.WechatAccount, appID string, _ map[string]any) (map[string]any, error) {
 		return a.pool.GetH5Code(ctx, acc.LoginBuffer, appID, redirectURI, scope, state, acc.ID, a.cfg.TCPProxy)
 	})
 	if err != nil {
@@ -1440,7 +1586,7 @@ func (a *App) resyncAll(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		out = append(out, updated.Public())
+		out = append(out, a.enrichAccountPublic(updated))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -1600,6 +1746,7 @@ func (a *App) storeFromScan(ctx context.Context, loginBuffer string, creds proto
 	}
 
 	a.clearUALBackoff(acc.ID)
+	a.clearRenewalFailure(acc.ID)
 	a.clearRejectedAccountDevice(acc.ID)
 	if oldGUID != "" && (!strings.EqualFold(oldChannel, acc.ScanChannel()) || !strings.EqualFold(oldGUID, creds.DeviceGUID)) {
 		qr.StopDeviceSubscription(oldChannel, oldGUID)
@@ -1647,7 +1794,10 @@ func (a *App) refreshLiveness(ctx context.Context, acc *store.WechatAccount) str
 	}
 	if isLoginBufferExpiredErr(err) {
 		if autoErr := a.pool.TryNativeAutoAuth(ctx, acc.ID, proxy); autoErr == nil {
-			_ = a.db.SetAccountStatus(ctx, acc.ID, "session_only")
+			if _, same := a.sameAccountAuthorization(ctx, acc); same {
+				_ = a.db.SetAccountStatus(ctx, acc.ID, "session_only")
+				a.clearRenewalFailure(acc.ID)
+			}
 			return "session_only"
 		}
 		if refreshed, reason := a.tryRefreshLoginBuffer(ctx, acc); refreshed {
@@ -1658,12 +1808,24 @@ func (a *App) refreshLiveness(ctx context.Context, acc *store.WechatAccount) str
 			} else if !isLoginBufferExpiredErr(retryErr) {
 				log.Printf("[refreshLiveness] 账号 %d (%s) 刷新 login_buffer 后检测遇到临时错误: %v", acc.ID, acc.OpenID, retryErr)
 			} else {
+				if latest, same := a.sameAccountAuthorization(ctx, acc); !same {
+					if latest != nil && latest.Status != nil {
+						return *latest.Status
+					}
+					return "alive"
+				}
 				log.Printf("[refreshLiveness] 账号 %d (%s) 刷新 login_buffer 后微信认证仍失效: %v", acc.ID, acc.OpenID, retryErr)
 				a.setAccountExpired(ctx, acc)
 				a.notifyAccountRescanAsync(acc)
 				return "expired"
 			}
 		} else {
+			if latest, same := a.sameAccountAuthorization(ctx, acc); !same {
+				if latest != nil && latest.Status != nil {
+					return *latest.Status
+				}
+				return "alive"
+			}
 			log.Printf("[refreshLiveness] 账号 %d (%s) 微信认证已失效: %v (%s)", acc.ID, acc.OpenID, err, reason)
 			a.setAccountExpired(ctx, acc)
 			a.notifyAccountRescanAsync(acc)
@@ -1791,6 +1953,9 @@ func (a *App) tryRefreshLoginBuffer(ctx context.Context, acc *store.WechatAccoun
 	if creds.CanFetchBuffer(2 * time.Minute) {
 		lb, err := a.qr.LoginBuffers().FetchLoginBuffer(refreshCtx, creds)
 		if err == nil && lb != "" && lb != acc.LoginBuffer {
+			if _, same := a.sameAccountAuthorization(ctx, acc); !same {
+				return false, "account authorization changed during refresh"
+			}
 			acc.LoginBuffer = lb
 			_ = a.db.SetAccountCredential(context.WithoutCancel(ctx), acc.ID, lb, creds.ToMap())
 			log.Printf("[loginBufferRefresh] account %d (%s) fetched fresh login_buffer via active %s credential", acc.ID, acc.OpenID, provider)
@@ -1802,6 +1967,9 @@ func (a *App) tryRefreshLoginBuffer(ctx context.Context, acc *store.WechatAccoun
 	}
 	if creds.CanRefresh() {
 		res, err := a.qr.RefreshLoginBuffer(refreshCtx, creds)
+		if _, same := a.sameAccountAuthorization(ctx, acc); !same {
+			return false, "account authorization changed during refresh"
+		}
 		if res.Refreshed {
 			acc.Credentials = res.Credentials.ToMap()
 			lb := acc.LoginBuffer
@@ -1811,6 +1979,7 @@ func (a *App) tryRefreshLoginBuffer(ctx context.Context, acc *store.WechatAccoun
 			}
 			_ = a.db.SetAccountCredential(context.WithoutCancel(ctx), acc.ID, lb, acc.Credentials)
 			a.clearUALBackoff(acc.ID)
+			a.clearRenewalFailure(acc.ID)
 		}
 		if err == nil && res.LoginBuffer != "" {
 			log.Printf("[loginBufferRefresh] account %d (%s) refreshed login_buffer via %s renewal", acc.ID, acc.OpenID, provider)
@@ -1840,6 +2009,10 @@ func (a *App) retryWithFreshLoginBuffer(ctx context.Context, acc *store.WechatAc
 		origErr = retryErr
 		refreshReason = "refreshed login_buffer still rejected"
 	}
+	if _, same := a.sameAccountAuthorization(ctx, acc); !same {
+		log.Printf("[invokeWXApp] 账号 %d (%s) 在重试期间已完成重扫更新，放弃旧请求失效标记", acc.ID, acc.OpenID)
+		return nil, errors.New("account authorization changed concurrently; please retry")
+	}
 	var parts []string
 	for _, d := range priorDiag {
 		if d != "" {
@@ -1860,6 +2033,10 @@ func (a *App) retryWithFreshLoginBuffer(ctx context.Context, acc *store.WechatAc
 }
 
 func (a *App) invokeWXApp(ctx context.Context, acc *store.WechatAccount, appID string, payload map[string]any, call wxappCall) (map[string]any, error) {
+	return a.invokeWXAppWithMode(ctx, acc, appID, payload, false, call)
+}
+
+func (a *App) invokeWXAppWithMode(ctx context.Context, acc *store.WechatAccount, appID string, payload map[string]any, isH5 bool, call wxappCall) (map[string]any, error) {
 	proxy := a.cfg.TCPProxy
 	ctx, cancel := context.WithTimeout(ctx, 24*time.Second)
 	defer cancel()
@@ -1867,9 +2044,19 @@ func (a *App) invokeWXApp(ctx context.Context, acc *store.WechatAccount, appID s
 	result, err := call(ctx, acc, appID, payload)
 	if err == nil {
 		if acc.Status == nil || (*acc.Status != "alive" && *acc.Status != "session_only") {
-			_ = a.db.SetAccountStatus(ctx, acc.ID, "alive")
+			if _, same := a.sameAccountAuthorization(ctx, acc); same {
+				_ = a.db.SetAccountStatus(ctx, acc.ID, "alive")
+			}
 		}
 		return result, nil
+	}
+	if _, same := a.sameAccountAuthorization(ctx, acc); !same {
+		return nil, errors.New("account authorization changed concurrently; please retry")
+	}
+	if isH5 && (acc.ScanChannel() == "pcmgr" || (acc.Status != nil && *acc.Status == "session_only")) {
+		// An H5 failure is not an account health check for native-only or session-only
+		// accounts (#215): leave authorization maintenance to keepalive / MiniProgram calls.
+		return nil, err
 	}
 	if isNonRetryableBizErr(err) {
 		return nil, err
@@ -2165,15 +2352,19 @@ func writeRawJSON(w http.ResponseWriter, status int, v any) {
 func writeCallbackError(w http.ResponseWriter, err error) bool {
 	var callback *qr.AppstoreCallbackError
 	if errors.As(err, &callback) {
+		data := map[string]any{
+			"stage":                "appstore_oauth_callback",
+			"retryable":            false,
+			"upstream_http_status": callback.Status,
+			"redirected":           callback.Redirected,
+		}
+		if callback.Code != 0 {
+			data["upstream_code"] = callback.Code
+		}
 		writeRawJSON(w, http.StatusUnprocessableEntity, apiEnvelope{
 			Code: http.StatusUnprocessableEntity,
 			Msg:  callback.Error(),
-			Data: map[string]any{
-				"stage":                "appstore_oauth_callback",
-				"retryable":            false,
-				"upstream_http_status": callback.Status,
-				"redirected":           callback.Redirected,
-			},
+			Data: data,
 		})
 		return true
 	}
@@ -2331,7 +2522,7 @@ func (a *App) handleAdminAccounts(w http.ResponseWriter, r *http.Request) {
 	scriptCounts, _ := a.db.ListEnabledScriptCountsByAccount(r.Context())
 	out := make([]store.AccountPublic, 0, len(accounts))
 	for _, acc := range accounts {
-		pub := acc.Public()
+		pub := a.enrichAccountPublic(acc)
 		if b := bindings[acc.ID]; b != nil && b.WxPusherUID != "" {
 			pub.WxPusherBound = true
 			pub.WxPusherUID = store.MaskWxPusherUID(b.WxPusherUID)
@@ -2359,6 +2550,7 @@ func (a *App) purgeAccountCompletely(ctx context.Context, acc *store.WechatAccou
 		_ = a.pool.Invalidate(ctx, acc.ID, a.cfg.TCPProxy)
 	}
 	a.clearRejectedAccountDevice(acc.ID)
+	a.clearRenewalFailure(acc.ID)
 	a.stopAccountSubscription(acc)
 	a.mu.Lock()
 	delete(a.ualFailUntil, acc.ID)
@@ -2481,7 +2673,7 @@ func (a *App) handleMyStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		out := make([]store.AccountPublic, 0, len(accounts))
 		for _, acc := range accounts {
-			out = append(out, acc.Public())
+			out = append(out, a.enrichAccountPublic(acc))
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"is_admin": true, "accounts": out})
 		return
