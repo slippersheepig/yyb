@@ -86,6 +86,11 @@ func main() {
 		fallbackDirect = false
 	}
 
+	disableH5A8KeyFallback := false
+	if raw := strings.ToLower(strings.TrimSpace(os.Getenv("YYB_H5_A8KEY_FALLBACK"))); raw == "0" || raw == "false" || raw == "no" || raw == "off" {
+		disableH5A8KeyFallback = true
+	}
+
 	scriptSchedulerEnabled := true
 	if raw := strings.ToLower(strings.TrimSpace(os.Getenv("YYB_SCRIPT_SCHEDULER_ENABLED"))); raw == "0" || raw == "false" || raw == "no" || raw == "off" {
 		scriptSchedulerEnabled = false
@@ -116,6 +121,7 @@ func main() {
 		DBFilename:             *dbFilename,
 		TCPProxy:               *tcpProxy,
 		TCPProxyFallbackDirect: fallbackDirect,
+		DisableH5A8KeyFallback: disableH5A8KeyFallback,
 		SessionTTL:             getEnvDurationDefault("YYB_SESSION_TTL", 7*24*time.Hour),
 		KeepAliveInterval:      getEnvDurationDefault("YYB_KEEPALIVE_INTERVAL", 2*time.Minute),
 		KeepAliveAhead:         getEnvDurationDefault("YYB_KEEPALIVE_AHEAD", 5*time.Minute),
