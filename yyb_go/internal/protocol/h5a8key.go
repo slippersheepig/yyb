@@ -17,7 +17,8 @@ import (
 )
 
 const (
-	getA8KeyCmdID = 5112
+	getA8KeyCmdID    = 5112
+	h5A8KeyUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 NetType/WIFI MicroMessenger/7.0.20.1781(0x6700143B) WindowsWechat(0x63090c11) XWEB/11581 Flue"
 )
 
 var (
@@ -221,9 +222,9 @@ func buildA8KeyAuthorizeReply(page []byte, origin *url.URL, scope string) *url.U
 
 // executeA8KeyWebAuthorize fetches the ticketed open.weixin.qq.com authorize URL
 // returned by GetA8Key (and confirms via authorize_reply if WeChat serves a 200
-// confirmation form). It strictly talks only to open.weixin.qq.com and never
-// contacts the caller's business redirect_uri.
-func executeA8KeyWebAuthorize(ctx context.Context, ticketedURL, callback, scope, state string) (string, error) {
+// confirmation form). It strictly talks only to open.weixin.qq.com through the
+// session's configured proxy route and never contacts the caller's business redirect_uri.
+func executeA8KeyWebAuthorize(ctx context.Context, ticketedURL, callback, scope, state, tcpProxy string, fallbackDirect bool) (string, error) {
 	u, err := url.Parse(ticketedURL)
 	if err != nil || u.Scheme != "https" || u.Host != "open.weixin.qq.com" || u.Path != "/connect/oauth2/authorize" || u.User != nil {
 		return "", errors.New("h5 a8key: unexpected authorization URL host/path")
@@ -231,8 +232,10 @@ func executeA8KeyWebAuthorize(ctx context.Context, ticketedURL, callback, scope,
 	if u.Query().Get("state") != state {
 		return "", errors.New("h5 a8key: authorization URL state mismatch")
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
+	transport, err := NewHTTPTransport(tcpProxy, fallbackDirect)
+	if err != nil {
+		return "", fmt.Errorf("h5 a8key: proxy transport invalid: %w", err)
+	}
 	defer transport.CloseIdleConnections()
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{
@@ -250,7 +253,7 @@ func executeA8KeyWebAuthorize(ctx context.Context, ticketedURL, callback, scope,
 		if err != nil {
 			return "", fmt.Errorf("h5 a8key: build web request: %w", err)
 		}
-		req.Header.Set("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.53(0x18003531) NetType/WIFI Language/zh_CN")
+		req.Header.Set("User-Agent", h5A8KeyUserAgent)
 		if step > 0 {
 			req.Header.Set("Referer", referer)
 		}
@@ -320,7 +323,7 @@ func (p *Pool) getH5CodeViaA8Key(ctx context.Context, st WmpfSession, appID, aut
 	}
 	var code string
 	if parsedFull.Scheme == "https" && parsedFull.Host == "open.weixin.qq.com" {
-		code, err = executeA8KeyWebAuthorize(ctx, ticketedURL, callback, scope, state)
+		code, err = executeA8KeyWebAuthorize(ctx, ticketedURL, callback, scope, state, st.TCPProxy, p.cfg.TCPProxyFallbackDirect)
 	} else {
 		// Silent authorization (snsapi_base or pre-authorized Official Account):
 		// WeChat GetA8Key already resolved FullURL directly to redirect_uri?code=...&state=...
