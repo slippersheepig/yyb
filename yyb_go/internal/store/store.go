@@ -172,6 +172,7 @@ type AccountPublic struct {
 	Nickname       *string `json:"nickname"`
 	Avatar         *string `json:"avatar"`
 	Status         *string `json:"status"`
+	RenewalHealth  string  `json:"renewal_health,omitempty"`
 	JdRiskURL      *string `json:"jd_risk_url,omitempty"`
 	JdRiskExpireAt *int64  `json:"jd_risk_expire_at,omitempty"`
 	JdCookie       *string `json:"jd_cookie,omitempty"`
