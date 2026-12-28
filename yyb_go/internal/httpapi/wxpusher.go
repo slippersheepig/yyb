@@ -82,9 +82,22 @@ func (a *App) wxPusherBaseURL() string {
 func (a *App) wxPusherAppName() string {
 	name := strings.TrimSpace(a.cfg.WxPusherAppName)
 	if name == "" {
-		return "YYB 消息通知"
+		return "消息推送通知"
 	}
 	return name
+}
+
+func scanChannelLabels(ch string) (fullName, shortName string) {
+	switch strings.ToLower(strings.TrimSpace(ch)) {
+	case "pcmgr":
+		return "腾讯电脑管家", "电脑管家"
+	case "gameassist":
+		return "腾讯手游助手", "手游助手"
+	case "qbbrowser":
+		return "QQ浏览器", "QQ浏览器"
+	default:
+		return "腾讯应用宝", "应用宝"
+	}
 }
 
 func (a *App) publicWebURL(path string) string {
@@ -442,6 +455,7 @@ func (a *App) buildBindWelcomeMessage(acc *store.WechatAccount) (summary, htmlBo
 	if wxMasked == "" {
 		wxMasked = maskDisplayName(acc.OpenID)
 	}
+	fullName, shortName := scanChannelLabels(acc.ScanChannel())
 	nowStr := time.Now().Format("2006-01-02 15:04:05")
 	summary = "✅ 账号通知绑定成功"
 	htmlBody = buildWxPusherCardHTML(
@@ -449,9 +463,10 @@ func (a *App) buildBindWelcomeMessage(acc *store.WechatAccount) (summary, htmlBo
 		"WxPusher 消息提醒已开启",
 		[][2]string{
 			{"绑定微信", wxMasked},
+			{"授权渠道", fullName},
 			{"绑定时间", nowStr},
 		},
-		"当您的账号触发「京东登录二验」或「应用宝授权过期需重新扫码」时，系统将第一时间向您的 WxPusher 客户端发送提醒。",
+		fmt.Sprintf("当您的账号触发「京东登录二验」或「%s授权过期需重新扫码」时，系统将第一时间向您的 WxPusher 客户端发送提醒。", shortName),
 		"",
 		"",
 	)
@@ -489,19 +504,21 @@ func (a *App) buildRescanMessage(acc *store.WechatAccount, jdPin string) (summar
 	if wxMasked == "" {
 		wxMasked = maskDisplayName(acc.OpenID)
 	}
+	fullName, shortName := scanChannelLabels(acc.ScanChannel())
 	jdMasked := maskDisplayName(jdPin)
 	nowStr := time.Now().Format("2006-01-02 15:04:05")
 	scanPath := "/scan?ref=" + url.QueryEscape(acc.OpenID) + "&channel=" + url.QueryEscape(acc.ScanChannel())
 	scanURL := a.publicWebURL(scanPath)
-	summary = "【重新扫码提醒】应用宝微信授权已过期"
+	summary = fmt.Sprintf("【重新扫码提醒】%s微信授权已过期", shortName)
 	rows := [][2]string{
 		{"微信账号", wxMasked},
+		{"授权渠道", fullName},
 	}
 	if jdMasked != "" {
 		rows = append(rows, [2]string{"京东账号", jdMasked})
 	}
 	rows = append(rows, [2]string{"检测时间", nowStr})
-	note := "您的应用宝微信登录授权已过期，系统无法继续自动续期。请在电脑或另一块屏幕上打开扫码页面，使用手机微信摄像头重新扫码授权。"
+	note := fmt.Sprintf("您的「%s」微信登录授权已过期，系统无法继续自动续期。请在电脑或另一块屏幕上打开扫码页面（已自动定位至%s通道），使用手机微信摄像头重新扫码授权。", fullName, shortName)
 	if scanURL == "" {
 		note += "（请联系管理员确认扫码地址 /scan）"
 	}
@@ -521,26 +538,17 @@ func (a *App) buildRenewalFailureMessage(acc *store.WechatAccount, since time.Ti
 	if wxMasked == "" {
 		wxMasked = maskDisplayName(acc.OpenID)
 	}
-	chMap := map[string]string{
-		"pcmgr":      "腾讯电脑管家",
-		"appstore":   "腾讯应用宝",
-		"gameassist": "腾讯手游助手",
-		"qbbrowser":  "QQ浏览器",
-	}
-	chName := chMap[acc.ScanChannel()]
-	if chName == "" {
-		chName = "腾讯应用宝"
-	}
+	fullName, shortName := scanChannelLabels(acc.ScanChannel())
 	durMin := int(time.Since(since).Minutes())
 	if durMin < 30 {
 		durMin = 30
 	}
 	nowStr := time.Now().Format("2006-01-02 15:04:05")
 	myURL := a.publicWebURL("/my")
-	summary = "【续期异常提醒】后台凭据续期连续失败（授权尚未失效）"
+	summary = fmt.Sprintf("【续期异常提醒】%s凭据续期连续失败（授权尚未失效）", shortName)
 	rows := [][2]string{
 		{"微信账号", wxMasked},
-		{"授权渠道", chName},
+		{"授权渠道", fullName},
 		{"连续异常", fmt.Sprintf("已持续约 %d 分钟", durMin)},
 		{"检测时间", nowStr},
 	}
@@ -881,11 +889,13 @@ func (a *App) handleMyWxPusherTest(w http.ResponseWriter, r *http.Request) {
 	if wxMasked == "" {
 		wxMasked = maskDisplayName(acc.OpenID)
 	}
+	fullName, shortName := scanChannelLabels(acc.ScanChannel())
 	htmlBody := buildWxPusherCardHTML(
 		"rgba(59,130,246,0.15)", "rgba(59,130,246,0.35)", "#3b82f6", "通道测试",
 		"WxPusher 实时通知测试成功",
 		[][2]string{
 			{"绑定微信", wxMasked},
+			{"授权渠道", fullName},
 			{"接收标识", store.MaskWxPusherUID(binding.WxPusherUID)},
 			{"发送时间", time.Now().Format("2006-01-02 15:04:05")},
 		},
@@ -893,7 +903,8 @@ func (a *App) handleMyWxPusherTest(w http.ResponseWriter, r *http.Request) {
 		"",
 		"",
 	)
-	if err := a.sendWxPusherMessage(r.Context(), []string{binding.WxPusherUID}, "🔔 YYB 消息推送通道测试", htmlBody, ""); err != nil {
+	testSummary := fmt.Sprintf("🔔 消息推送通道测试（%s）", shortName)
+	if err := a.sendWxPusherMessage(r.Context(), []string{binding.WxPusherUID}, testSummary, htmlBody, ""); err != nil {
 		writeError(w, http.StatusFailedDependency, err.Error())
 		return
 	}
