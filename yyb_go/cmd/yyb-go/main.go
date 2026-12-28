@@ -150,7 +150,7 @@ func main() {
 		ScriptSummaryTimes:     getEnvDefault("YYB_SCRIPT_SUMMARY_TIMES", "09:15,13:00,23:45"),
 		LxxfMainRef:            strings.TrimSpace(getEnvDefault("YYB_LXXF_MAIN_REF", os.Getenv("LXXF_MAIN_REF"))),
 		WxPusherAppToken:       strings.TrimSpace(os.Getenv("WXPUSHER_APP_TOKEN")),
-		WxPusherAppName:   getEnvDefault("WXPUSHER_APP_NAME", "YYB 消息通知"),
+		WxPusherAppName:   getEnvDefault("WXPUSHER_APP_NAME", "消息推送通知"),
 		WxPusherBaseURL:   strings.TrimRight(getEnvDefault("WXPUSHER_BASE_URL", "https://wxpusher.zjiecode.com"), "/"),
 		AutopostURL:       os.Getenv("AUTORPOST_URL"),
 		AutopostToken:     os.Getenv("AUTORPOST_TOKEN"),
