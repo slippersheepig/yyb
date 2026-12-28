@@ -174,6 +174,24 @@ func TestWxPusherBindingCallbackAndIframeAlertPush(t *testing.T) {
 		t.Fatalf("welcome message should not contain /my link or button: url=%q html=%s", welcomeURL, welcomeHTML)
 	}
 
+	// Verify channel-specific notification titles & bodies (e.g. pcmgr must say 电脑管家, never 应用宝).
+	pcAcc, err := app.DB().UpsertAccount(ctx, "oTestPCMgr123", "dummy-buf-pc", &nick, &nick, nil, nil, map[string]any{"provider": "pcmgr"}, &status)
+	if err != nil {
+		t.Fatalf("UpsertAccount(pcmgr) error = %v", err)
+	}
+	rescanSum, rescanHTML, _ := app.buildRescanMessage(pcAcc, "")
+	if !strings.Contains(rescanSum, "电脑管家") || strings.Contains(rescanSum, "应用宝") || strings.Contains(rescanHTML, "应用宝") {
+		t.Fatalf("pcmgr rescan message must reflect 电脑管家 instead of 应用宝: sum=%q html=%s", rescanSum, rescanHTML)
+	}
+	_, pcWelcomeHTML, _ := app.buildBindWelcomeMessage(pcAcc)
+	if !strings.Contains(pcWelcomeHTML, "电脑管家") || strings.Contains(pcWelcomeHTML, "应用宝") {
+		t.Fatalf("pcmgr welcome message must reflect 电脑管家 instead of 应用宝: html=%s", pcWelcomeHTML)
+	}
+	renewSum, renewHTML, _ := app.buildRenewalFailureMessage(pcAcc, time.Now().Add(-35*time.Minute), nil)
+	if !strings.Contains(renewSum, "电脑管家") || strings.Contains(renewSum, "应用宝") || strings.Contains(renewHTML, "应用宝") {
+		t.Fatalf("pcmgr renewal warning must reflect 电脑管家 instead of 应用宝: sum=%q html=%s", renewSum, renewHTML)
+	}
+
 	// Immediate duplicate call must hit 3h cooldown without re-sending.
 	dupReq := httptest.NewRequest(http.MethodPost, "/api/wx/notify", bytes.NewReader(notifyBody))
 	dupReq.Header.Set("Authorization", "Bearer secret-api-token")
