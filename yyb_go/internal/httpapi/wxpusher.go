@@ -1045,7 +1045,7 @@ func (a *App) buildMyAccountPayload(ctx context.Context, acc *store.WechatAccoun
 	pub := a.enrichAccountPublic(acc)
 	if overrideStatus != "" {
 		pub.Status = &overrideStatus
-		if overrideStatus == "expired" || overrideStatus == "session_only" {
+		if overrideStatus == "expired" {
 			pub.RenewalHealth = ""
 		}
 	}
