@@ -890,7 +890,7 @@
     let accounts = [];
     let currentFilter = 'all';
     let searchKeyword = '';
-    let delRef = null;
+    let delItem = null;
 
     const $ = id => document.getElementById(id);
 
@@ -969,18 +969,20 @@
         const r = await fetch('/api/admin/accounts');
         if (r.status === 401) {
           location.href = '/login';
-          return;
+          return false;
         }
         const d = await r.json();
         if (d.code !== 0) {
           $('tableLoading').textContent = '加载失败：' + (d.msg || '未知错误');
-          return;
+          return false;
         }
         accounts = d.data || [];
         updateStats();
         renderAccounts();
+        return true;
       } catch {
         $('tableLoading').textContent = '网络连接错误，请刷新重试';
+        return false;
       }
     }
 
@@ -1044,8 +1046,8 @@
         const riskTag = hasActiveRisk
           ? '<div style="margin-top:4px"><span class="badge badge-warn">⚠️ 待过京东二验</span></div>'
           : '';
-        const renewalWarnTag = (st !== 'expired' && st !== 'session_only' && a.renewal_health === 'failing')
-          ? '<div style="margin-top:4px"><span class="badge badge-warn" title="后台凭据续期异常重试中，不代表授权已失效">⚠️ 续期异常重试中</span></div>'
+        const renewalWarnTag = (st !== 'expired' && a.renewal_health === 'failing')
+          ? '<div style="margin-top:4px"><span class="badge badge-warn" title="后台凭据或原生会话续期异常重试中，不代表授权已失效">⚠️ 续期异常重试中</span></div>'
           : '';
 
         const wxpCell = a.wxpusher_bound
@@ -1135,18 +1137,22 @@
     }
 
     function askDelete(item) {
-      delRef = item.openid;
-      $('delName').textContent = item.nickname || item.openid;
+      delItem = item;
+      const chMap = { pcmgr: '电脑管家', appstore: '应用宝', gameassist: '手游助手', qbbrowser: 'QQ浏览器' };
+      const chLabel = chMap[item.scan_channel] || '应用宝';
+      const nick = item.nickname || item.alias || item.channel_openid || item.openid;
+      $('delName').textContent = `${nick}（ID #${item.id} · ${chLabel}）`;
       $('delModal').classList.add('show');
     }
 
     $('delCancel').addEventListener('click', () => {
       $('delModal').classList.remove('show');
-      delRef = null;
+      delItem = null;
     });
 
     $('delConfirm').addEventListener('click', async () => {
-      if (!delRef) return;
+      if (!delItem) return;
+      const target = delItem;
       const btn = $('delConfirm');
       btn.disabled = true;
       btn.textContent = '删除中…';
@@ -1154,14 +1160,30 @@
         const r = await fetch('/api/admin/accounts/delete', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ref: delRef })
+          body: JSON.stringify({
+            account_id: target.id,
+            expected_openid: target.openid,
+            expected_created_at: target.created_at || 0,
+            expected_updated_at: target.updated_at || 0,
+            expected_status: target.status || ''
+          })
         });
         const d = await r.json();
         if (d.code === 0) {
           $('delModal').classList.remove('show');
-          showToast('账号已删除');
-          await loadAccounts();
+          delItem = null;
+          const refreshed = await loadAccounts();
+          if (refreshed) {
+            showToast('账号已删除');
+          } else {
+            showToast('账号已删除，但列表刷新失败，请手动刷新页面', true);
+          }
         } else {
+          if (r.status === 409) {
+            $('delModal').classList.remove('show');
+            delItem = null;
+            await loadAccounts();
+          }
           showToast(d.msg || '删除失败', true);
         }
       } catch {
@@ -1169,7 +1191,6 @@
       } finally {
         btn.disabled = false;
         btn.textContent = '确认删除';
-        delRef = null;
       }
     });
 
