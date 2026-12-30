@@ -88,7 +88,10 @@ func newOpenAPISpec() map[string]any {
 				"delete": openAPIOperation(
 					[]string{"accounts"},
 					"删除账号",
-					[]map[string]any{queryStringParam("ref", "账号 ID、UIN 或 openid。", true)},
+					[]map[string]any{
+						queryStringParam("ref", "账号 ID、UIN 或 openid（与 account_id 二选一）。", false),
+						queryStringParam("account_id", "精确按账号数字主键 ID 删除（不会按 UIN 解析）。", false),
+					},
 					nil,
 					defaulted(map[string]any{
 						"200": jsonResponse("删除结果。", refSchema("DeleteAccountResponse")),
@@ -193,14 +196,15 @@ func newOpenAPISpec() map[string]any {
 				}),
 				"AccountPublic": objectSchema([]string{"id", "openid", "created_at", "updated_at"}, map[string]any{
 					"id":              int64Schema(),
-					"openid":          map[string]any{"type": "string"},
+					"openid":          map[string]any{"type": "string", "description": "YYB 账号引用，可用于 ref。"},
+					"channel_openid":  map[string]any{"type": "string", "description": "QQ浏览器原始渠道 OpenID（仅在匹配时提供，展示用）。"},
 					"uin":             nullableInt64Schema(),
 					"scan_channel":    map[string]any{"type": "string", "enum": []string{"appstore", "pcmgr", "gameassist", "qbbrowser"}, "description": "扫码授权通道。"},
 					"alias":           nullableStringSchema("账号别名。"),
 					"nickname":        nullableStringSchema("账号昵称。"),
 					"avatar":          nullableStringSchema("本地头像路径或远程头像 URL。"),
 					"status":          nullableStringSchema("账号状态（alive / session_only / expired）。"),
-					"renewal_health":  map[string]any{"type": "string", "enum": []string{"failing"}, "description": "后台凭据续期连续失败重试中（不代表当前授权已失效）。"},
+					"renewal_health":  map[string]any{"type": "string", "enum": []string{"failing"}, "description": "后台凭据或原生会话续期连续失败重试中（不代表当前授权已失效）。"},
 					"last_checked_at": nullableInt64Schema(),
 					"created_at":      int64Schema(),
 					"updated_at":      int64Schema(),
