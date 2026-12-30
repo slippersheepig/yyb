@@ -259,6 +259,22 @@ func (p *Pool) HasNativeRecovery(ctx context.Context, accountID int64, tcpProxy 
 	return err == nil && saved.AutoAuth.Usable() && len(saved.Session.F9) > 0 && len(saved.Session.DeviceID) > 0
 }
 
+// HasReusableSession reports whether accountID still holds an unexpired cached
+// WmpfSession with a usable outer MMTLS PSK on tcpProxy.
+func (p *Pool) HasReusableSession(ctx context.Context, accountID int64, tcpProxy string) bool {
+	if p.db == nil {
+		return false
+	}
+	effective := effectiveProxy(tcpProxy, p.cfg.TCPProxy)
+	now := time.Now().Unix()
+	row, err := p.db.GetSessionAny(ctx, accountID, effective)
+	if err != nil || row == nil || row.ExpiresAt <= now {
+		return false
+	}
+	saved, err := sessionFromBlob(row.SessionBlob)
+	return err == nil && isPSKUsable(saved.PSK, now)
+}
+
 // NativeSessionNeedsRenewal reports whether an eligible native AutoAuth session
 // has aged past maxAge since its last ManualAuth/AutoAuth rotation or has a PSK
 // expiring within pskAhead.
