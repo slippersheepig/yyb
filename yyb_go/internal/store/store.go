@@ -163,9 +163,12 @@ type WechatAccount struct {
 	UpdatedAt      int64          `json:"updated_at"`
 }
 
+var ErrAccountAuthorizationChanged = errors.New("account authorization changed")
+
 type AccountPublic struct {
 	ID             int64   `json:"id"`
 	OpenID         string  `json:"openid"`
+	ChannelOpenID  string  `json:"channel_openid,omitempty"`
 	UIN            *int64  `json:"uin"`
 	ScanChannel    string  `json:"scan_channel,omitempty"`
 	Alias          *string `json:"alias"`
@@ -767,8 +770,50 @@ func (db *DB) GetJdCookie(ctx context.Context, id int64) (string, error) {
 }
 
 func (db *DB) DeleteAccount(ctx context.Context, id int64) error {
-	_, err := db.sql.ExecContext(ctx, "DELETE FROM wechat_accounts WHERE id=?", id)
-	return err
+	return db.deleteAccount(ctx, id, nil)
+}
+
+// DeleteAccountIfUnchanged atomically verifies that the account row has not been
+// re-scanned or altered since expected was loaded, preventing stale deletions (#205).
+func (db *DB) DeleteAccountIfUnchanged(ctx context.Context, expected *WechatAccount) error {
+	if expected == nil {
+		return ErrAccountAuthorizationChanged
+	}
+	return db.deleteAccount(ctx, expected.ID, expected)
+}
+
+func (db *DB) deleteAccount(ctx context.Context, id int64, expected *WechatAccount) error {
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if expected != nil {
+		var ok int
+		err = tx.QueryRowContext(ctx,
+			`SELECT 1 FROM wechat_accounts
+			 WHERE id=? AND openid=? AND created_at=? AND updated_at=? AND login_buffer=? AND status IS ?`,
+			id, expected.OpenID, expected.CreatedAt, expected.UpdatedAt, expected.LoginBuffer, nullableString(expected.Status),
+		).Scan(&ok)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrAccountAuthorizationChanged
+		}
+		if err != nil {
+			return err
+		}
+	}
+	res, err := tx.ExecContext(ctx, "DELETE FROM wechat_accounts WHERE id=?", id)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected != 1 {
+		return sql.ErrNoRows
+	}
+	return tx.Commit()
 }
 
 func (db *DB) GetSession(ctx context.Context, accountID int64, tcpProxy string) (*SessionRow, error) {
@@ -917,11 +962,24 @@ func (a *WechatAccount) ScanChannel() string {
 }
 
 func (a *WechatAccount) Public() AccountPublic {
+	ch := a.ScanChannel()
+	var channelOpenID string
+	if ch == "qbbrowser" && a.Credentials != nil {
+		if qb, ok := a.Credentials["qbbrowser"].(map[string]any); ok && qb != nil {
+			if rawOID, ok := qb["openid"].(string); ok {
+				rawOID = strings.TrimSpace(rawOID)
+				if rawOID != "" && strings.EqualFold(a.OpenID, "qbbrowser:"+rawOID) {
+					channelOpenID = rawOID
+				}
+			}
+		}
+	}
 	return AccountPublic{
 		ID:             a.ID,
 		OpenID:         a.OpenID,
+		ChannelOpenID:  channelOpenID,
 		UIN:            a.UIN,
-		ScanChannel:    a.ScanChannel(),
+		ScanChannel:    ch,
 		Alias:          a.Alias,
 		Nickname:       a.Nickname,
 		Avatar:         a.Avatar,
