@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 )
@@ -63,5 +64,37 @@ func TestOpenAndAccount(t *testing.T) {
 	}
 	if byPCMgrRef, err := db.ResolveAccount(ctx, "pcmgr:998877"); err != nil || byPCMgrRef.ID != acc.ID {
 		t.Fatalf("ResolveAccount(pcmgr:998877) failed: acc=%#v err=%v", byPCMgrRef, err)
+	}
+
+	// Verify DeleteAccountIfUnchanged rejects stale snapshots after a concurrent re-scan (#205).
+	staleSnapshot := *upgraded
+	rescanStatus := "alive"
+	_, err = db.UpdateAccountInPlace(ctx, acc.ID, "rescanned-buffer", &nick, nil, nil, pcmgrCreds, &rescanStatus, &uin)
+	if err != nil {
+		t.Fatalf("UpdateAccountInPlace(rescan) error = %v", err)
+	}
+	if err := db.DeleteAccountIfUnchanged(ctx, &staleSnapshot); !errors.Is(err, ErrAccountAuthorizationChanged) {
+		t.Fatalf("DeleteAccountIfUnchanged(stale) error = %v, want ErrAccountAuthorizationChanged", err)
+	}
+	latest, err := db.GetAccount(ctx, acc.ID)
+	if err != nil || latest == nil {
+		t.Fatalf("account should survive rejected stale delete: acc=%#v err=%v", latest, err)
+	}
+	if err := db.DeleteAccountIfUnchanged(ctx, latest); err != nil {
+		t.Fatalf("DeleteAccountIfUnchanged(latest) error = %v", err)
+	}
+
+	// Verify standalone QQBrowser ChannelOpenID extraction on Public().
+	qbAcc, err := db.UpsertAccount(ctx, "qbbrowser:oRawQBUser1", "qb-buf", nil, nil, nil, nil, map[string]any{
+		"provider": "qbbrowser",
+		"qbbrowser": map[string]any{
+			"openid": "oRawQBUser1",
+		},
+	}, &rescanStatus)
+	if err != nil {
+		t.Fatalf("UpsertAccount(qbbrowser) error = %v", err)
+	}
+	if got := qbAcc.Public().ChannelOpenID; got != "oRawQBUser1" {
+		t.Fatalf("qbAcc.Public().ChannelOpenID = %q, want oRawQBUser1", got)
 	}
 }
