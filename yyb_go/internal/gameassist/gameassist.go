@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math/rand"
 	"net/http"
 	"net/url"
@@ -23,7 +24,8 @@ const (
 	OAuthRedirectURI       = "https://yybadaccess.3g.qq.com/syzslogin/syzs_oauth"
 	HostAppID              = "wxd44977328b36e647"
 	DefaultRefreshInterval = 2 * 60 * 60
-	CefViewUserAgent       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0 CefView/1.0 (Windows; en-us) SYZSAppClient/6.10.7110.578 Safari/537.36"
+	// CefViewUserAgent is the WebView UA used on syzs_oauth callbacks (matches ClientVersion).
+	CefViewUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0 CefView/1.0 (Windows; en-us) SYZSAppClient/6.10.7110.598 Safari/537.36"
 )
 
 type CallbackError struct {
@@ -104,25 +106,54 @@ func ExchangeCodeWithDevice(ctx context.Context, client *http.Client, code, stat
 		Jar:           client.Jar,
 		CheckRedirect: client.CheckRedirect,
 	}
-	req.Header.Set("Accept", "text/html,application/json,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
-	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+	// 请求头对齐官方 CEF 内嵌 iframe 导航回调（HAR 6.10.7110.598）。
+	req.Header.Set("Accept", BrowserAccept)
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 	req.Header.Set("Referer", "https://open.weixin.qq.com/")
 	req.Header.Set("User-Agent", CefViewUserAgent)
-	if guid = strings.TrimSpace(guid); guid != "" {
-		req.AddCookie(&http.Cookie{Name: "guid", Value: guid})
-		req.AddCookie(&http.Cookie{Name: "syzs_guid", Value: guid})
-		req.AddCookie(&http.Cookie{Name: "pcyyb_guid", Value: guid})
+	req.Header.Set("Upgrade-Insecure-Requests", "1")
+	req.Header.Set("Sec-Ch-Ua", `"Not(A:Brand";v="8", "Chromium";v="144"`)
+	req.Header.Set("Sec-Ch-Ua-Mobile", "?0")
+	req.Header.Set("Sec-Ch-Ua-Platform", `"Windows"`)
+	req.Header.Set("Sec-Fetch-Dest", "iframe")
+	req.Header.Set("Sec-Fetch-Mode", "navigate")
+	req.Header.Set("Sec-Fetch-Site", "same-site")
+	req.Header.Set("Priority", "u=0, i")
+
+	// 携带官方整套 .qq.com 设备 Cookie（yybClient-id / guid / qimei36 / _qimei_* /
+	// nutty_uuid / appid / login_* 等）。若 Jar 已预置同名 Cookie 则交给 Jar 发送，
+	// 避免重复 Cookie 名导致网关读取歧义。
+	guid = strings.TrimSpace(guid)
+	qimei36 = strings.TrimSpace(qimei36)
+	deviceCookies := DeviceCookies(guid, qimei36)
+	var jarCookies map[string]bool
+	if client.Jar != nil {
+		jarCookies = make(map[string]bool)
+		for _, ck := range client.Jar.Cookies(req.URL) {
+			jarCookies[ck.Name] = true
+		}
 	}
-	if qimei36 = strings.TrimSpace(qimei36); qimei36 != "" {
-		req.AddCookie(&http.Cookie{Name: "qimei36", Value: qimei36})
+	for name, value := range deviceCookies {
+		if jarCookies[name] {
+			continue
+		}
+		req.AddCookie(&http.Cookie{Name: name, Value: value})
 	}
+
 	resp, err := hopClient.Do(req)
 	if err != nil {
+		// url.Error 文本会携带含一次性 code 的完整查询串，这里只记录错误类型。
+		log.Printf("gameassist-callback: 回调网络错误 guid=%s err_type=%T", shortLogID(guid), err)
 		return Credentials{}, errors.New("GameAssist code exchange transport failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return Credentials{}, exchangeHTTPError(resp)
+		httpErr := exchangeHTTPError(resp)
+		if cbErr, ok := httpErr.(*CallbackError); ok {
+			// Reason 仅采集 RC_ 前缀枚举码，绝不打印响应正文（含潜在凭据）。
+			log.Printf("gameassist-callback: 回调拒绝 HTTP %d code=%d reason=%s guid=%s", cbErr.Status, cbErr.Code, cbErr.Reason, shortLogID(guid))
+		}
+		return Credentials{}, httpErr
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1_000_001))
 	if err != nil {
@@ -151,13 +182,36 @@ func ExchangeCodeWithDevice(ctx context.Context, client *http.Client, code, stat
 	}
 	if parseErr != nil {
 		if errors.Is(parseErr, errNotJSONEnvelope) {
-			finalURL := sanitizeURLForLog(resp.Request.URL.String())
-			return Credentials{}, fmt.Errorf("invalid GameAssist code exchange response: HTTP %d type=%q len=%d hops=%v url=%s",
+			finalURL := "[unavailable]"
+			if resp.Request != nil && resp.Request.URL != nil {
+				finalURL = sanitizeURLForLog(resp.Request.URL.String())
+			}
+			diagErr := fmt.Errorf("invalid GameAssist code exchange response: HTTP %d type=%q len=%d hops=%v url=%s",
 				resp.StatusCode, resp.Header.Get("Content-Type"), len(data), recorder.hopSummary(), finalURL)
+			log.Printf("gameassist-callback: 凭据解析失败: %v", diagErr)
+			return Credentials{}, diagErr
+		}
+		var rejected *ExchangeRejectedError
+		if errors.As(parseErr, &rejected) {
+			log.Printf("gameassist-callback: 换票业务拒绝 HTTP 200 code=%d guid=%s", rejected.Code, shortLogID(guid))
+		} else {
+			log.Printf("gameassist-callback: 换票响应校验失败 guid=%s", shortLogID(guid))
 		}
 		return Credentials{}, parseErr
 	}
-	return Credentials{}, creds.Validate()
+	validateErr := creds.Validate()
+	if validateErr != nil {
+		log.Printf("gameassist-callback: 响应缺少必要凭据字段 guid=%s", shortLogID(guid))
+	}
+	return Credentials{}, validateErr
+}
+
+func shortLogID(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= 8 {
+		return s
+	}
+	return s[:8] + "…"
 }
 
 func exchangeHTTPError(resp *http.Response) error {
