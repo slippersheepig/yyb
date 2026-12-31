@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"io"
 	"log"
@@ -536,30 +537,53 @@ func (a *App) reusableDeviceIdentity(acc *store.WechatAccount, targetProduct str
 	return guid, qimei
 }
 
-func (a *App) stopAccountSubscription(acc *store.WechatAccount) {
-	if acc == nil {
-		return
-	}
-	guid, _ := accountDeviceIdentity(acc)
+func (a *App) releaseUnusedDeviceSubscription(product, guid string, excludeAccountID int64) {
 	guid = strings.TrimSpace(guid)
 	if guid == "" {
 		return
 	}
-	ch := acc.ScanChannel()
+	if product == "" {
+		product = "appstore"
+	}
+	if product != "appstore" && product != "gameassist" {
+		return
+	}
 	if a.db != nil {
 		if list, err := a.db.ListAccounts(context.Background()); err == nil {
 			for _, other := range list {
-				if other == nil || other.ID == acc.ID || (other.Status != nil && *other.Status == "expired") {
+				if other == nil || other.ID == excludeAccountID || (other.Status != nil && *other.Status == "expired") {
 					continue
 				}
 				otherGUID, _ := accountDeviceIdentity(other)
-				if strings.EqualFold(other.ScanChannel(), ch) && strings.EqualFold(strings.TrimSpace(otherGUID), guid) {
+				if strings.EqualFold(other.ScanChannel(), product) &&
+					strings.EqualFold(strings.TrimSpace(otherGUID), guid) &&
+					!a.isRejectedAccountDevice(other.ID, guid) {
 					return
 				}
 			}
 		}
 	}
-	qr.StopDeviceSubscription(ch, guid)
+	// Also keep if another active pending QR session is currently using this exact device.
+	a.mu.Lock()
+	for _, s := range a.qrSessions {
+		if s == nil || s.Age() > a.cfg.QRSessionTTL || s.HasAuthFailure() {
+			continue
+		}
+		if strings.EqualFold(s.Product, product) && strings.EqualFold(strings.TrimSpace(s.ClientGUID), guid) {
+			a.mu.Unlock()
+			return
+		}
+	}
+	a.mu.Unlock()
+	qr.StopDeviceSubscription(product, guid)
+}
+
+func (a *App) stopAccountSubscription(acc *store.WechatAccount) {
+	if acc == nil {
+		return
+	}
+	guid, _ := accountDeviceIdentity(acc)
+	a.releaseUnusedDeviceSubscription(acc.ScanChannel(), guid, acc.ID)
 }
 
 func (a *App) setAccountExpired(ctx context.Context, acc *store.WechatAccount) {
@@ -1246,8 +1270,21 @@ func (a *App) handleQRRoot(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+func isTerminalCallbackError(err error) bool {
+	var appErr *qr.AppstoreCallbackError
+	if errors.As(err, &appErr) {
+		return true
+	}
+	var gaErr *gameassist.CallbackError
+	if errors.As(err, &gaErr) {
+		return true
+	}
+	var gaRej *gameassist.ExchangeRejectedError
+	return errors.As(err, &gaRej)
+}
+
 func (a *App) handleCallbackFailure(sessionID string, sess *qr.Session, err error) {
-	if sess == nil || err == nil {
+	if sess == nil || err == nil || !isTerminalCallbackError(err) {
 		return
 	}
 	shouldRejectDevice := false
@@ -1258,9 +1295,7 @@ func (a *App) handleCallbackFailure(sessionID string, sess *qr.Session, err erro
 		// Account login risk (-105), param errors (-109), and redirected 403s must not burn the bound device.
 		shouldRejectDevice = appErr.IsDeviceRejection()
 	} else if errors.As(err, &gaErr) {
-		shouldRejectDevice = gaErr.Status == http.StatusForbidden
-	} else {
-		return
+		shouldRejectDevice = gaErr.Status == http.StatusForbidden && (gaErr.Code == 0 || gaErr.Code == -107)
 	}
 	a.mu.Lock()
 	targetAccountID := a.qrSessionTargetAccount[sessionID]
@@ -1268,8 +1303,9 @@ func (a *App) handleCallbackFailure(sessionID string, sess *qr.Session, err erro
 	if shouldRejectDevice && targetAccountID > 0 {
 		a.markRejectedAccountDevice(targetAccountID, sess.ClientGUID)
 	}
+	_ = os.Remove(a.resources.qrPath(sessionID))
 	if sess.ClientGUID != "" {
-		qr.StopDeviceSubscription(sess.Product, sess.ClientGUID)
+		a.releaseUnusedDeviceSubscription(sess.Product, sess.ClientGUID, 0)
 	}
 }
 
@@ -1823,9 +1859,7 @@ func shouldRetryConfirmBuffer(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return false
 	}
-	var cbErr *qr.AppstoreCallbackError
-	var gaErr *gameassist.CallbackError
-	if errors.As(err, &cbErr) || errors.As(err, &gaErr) {
+	if isTerminalCallbackError(err) {
 		return false
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -2542,14 +2576,45 @@ func writeCallbackError(w http.ResponseWriter, err error) bool {
 	}
 	var gaCallback *gameassist.CallbackError
 	if errors.As(err, &gaCallback) {
+		hint := ""
+		switch gaCallback.Code {
+		case -105:
+			hint = "（账号存在登录风险，需先用官方客户端确认账号状态）"
+		case -107:
+			hint = "（设备标识校验未通过或未授权）"
+		case -109:
+			hint = "（参数校验未通过）"
+		}
+		msg := fmt.Sprintf("手游助手授权回调被拒绝（HTTP %d", gaCallback.Status)
+		if gaCallback.Code != 0 {
+			msg += fmt.Sprintf("，code=%d", gaCallback.Code)
+		}
+		msg += "）" + hint + "，账号未保存（请重新扫码）"
+		data := map[string]any{
+			"stage":                "gameassist_oauth_callback",
+			"retryable":            false,
+			"upstream_http_status": gaCallback.Status,
+			"upstream_code":        gaCallback.Code,
+		}
+		if gaCallback.Reason != "" {
+			data["upstream_reason"] = gaCallback.Reason
+		}
 		writeRawJSON(w, http.StatusUnprocessableEntity, apiEnvelope{
 			Code: http.StatusUnprocessableEntity,
-			Msg:  gaCallback.Error(),
+			Msg:  msg,
+			Data: data,
+		})
+		return true
+	}
+	var gaRejected *gameassist.ExchangeRejectedError
+	if errors.As(err, &gaRejected) {
+		writeRawJSON(w, http.StatusUnprocessableEntity, apiEnvelope{
+			Code: http.StatusUnprocessableEntity,
+			Msg:  fmt.Sprintf("手游助手授权换票被拒绝（code=%d），账号未保存（请重新扫码）", gaRejected.Code),
 			Data: map[string]any{
-				"stage":                "gameassist_oauth_callback",
-				"retryable":            false,
-				"upstream_http_status": gaCallback.Status,
-				"upstream_code":        gaCallback.Code,
+				"stage":         "gameassist_oauth_callback",
+				"retryable":     false,
+				"upstream_code": gaRejected.Code,
 			},
 		})
 		return true
